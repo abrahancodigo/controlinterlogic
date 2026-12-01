@@ -3889,20 +3889,20 @@ tbody tr:hover {
     justify-content: center;
     gap: 0.5rem;
     padding: 0.75rem 1.5rem;
-    border: 2px solid var(--gray-200);
+    border: 2px solid var(--line);
     border-radius: 14px;
     font-family: var(--font-family);
     font-size: 0.9rem;
     font-weight: 600;
     color: var(--text-secondary);
-    background: white;
+    background: var(--surface);
     cursor: pointer;
     transition: all 0.2s;
 }
 
 .btn-ghost:hover {
-    border-color: var(--gray-300);
-    background: var(--gray-50);
+    border-color: var(--line-strong);
+    background: var(--surface-2);
 }
 
 .btn-gradient {
