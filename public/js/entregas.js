@@ -16,10 +16,16 @@ const Entregas = {
             const saved = localStorage.getItem('entregas_cols');
             if (saved) {
                 const parsed = JSON.parse(saved);
-                if (Array.isArray(parsed) && parsed.length) return parsed;
+                if (Array.isArray(parsed) && parsed.length) {
+                    if (parsed.includes('notaEntrega') || localStorage.getItem('entregas_cols_user') === '1') return parsed;
+                    const next = parsed.concat(['notaEntrega']);
+                    localStorage.setItem('entregas_cols', JSON.stringify(next));
+                    localStorage.setItem('entregas_cols_user', '1');
+                    return next;
+                }
             }
         } catch (error) { console.warn('localStorage:', error); }
-        return ['doc', 'docNum', 'cliente', 'condicionPago', 'venta', 'entrega', 'cobra'];
+        return ['doc', 'docNum', 'cliente', 'condicionPago', 'venta', 'entrega', 'cobra', 'notaEntrega'];
     })(),
     numericRanges: {},
     sortField: '',
@@ -149,6 +155,8 @@ const Entregas = {
             this._moveColumn(from, th.dataset.colKey);
         });
         container.addEventListener('click', (event) => {
+            const noteCell = event.target.closest('[data-entregas-note-id]');
+            if (noteCell) { this._startNoteEdit(noteCell); return; }
             const setBtn = event.target.closest('[data-entregas-set]');
             if (setBtn) { this._applyEstado(setBtn.dataset.entregasSet); return; }
             if (event.target.closest('[data-entregas-clear]')) {
@@ -222,7 +230,7 @@ const Entregas = {
     },
 
     _defaultColumns() {
-        return ['doc', 'docNum', 'cliente', 'condicionPago', 'venta', 'entrega', 'cobra'];
+        return ['doc', 'docNum', 'cliente', 'condicionPago', 'venta', 'entrega', 'cobra', 'notaEntrega'];
     },
 
     _allColumns() {
@@ -252,8 +260,8 @@ const Entregas = {
             { key: 'estadoEntrega', label: 'Estado', status: true },
             { key: 'anulado', label: 'Anulado', status: true },
             { key: 'fechaEntrega', label: 'Fecha entrega', date: true },
-            { key: 'observations', label: 'Observaciones' },
-            { key: 'notaEntrega', label: 'Nota entrega' }
+            { key: 'observations', label: 'Observaciones (Interlogic)' },
+            { key: 'notaEntrega', label: 'Observaciones', editable: true }
         ];
     },
 
@@ -269,6 +277,65 @@ const Entregas = {
         if (record.estadoEntrega === 'no_entregado') return 'No entregado';
         if (record.entregado === true) return 'Entregado';
         return 'Pendiente';
+    },
+
+    _noteCell(record, canEdit) {
+        const raw = record.notaEntrega == null ? '' : String(record.notaEntrega);
+        const body = raw ? sanitizeHTML(raw) : `<span style="color:var(--text-secondary);opacity:0.55;">${canEdit ? '+' : '&mdash;'}</span>`;
+        const attrs = canEdit ? `class="entregas-note-cell" data-entregas-note-id="${sanitizeHTML(record.id)}"` : 'class="entregas-note-cell"';
+        return `<td ${attrs} title="${sanitizeHTML(raw) || (canEdit ? 'Clic para escribir' : '')}" style="padding:0.65rem;max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;${canEdit ? 'cursor:text;' : ''}">${body}</td>`;
+    },
+
+    _paintNote(cell, record) {
+        const raw = record.notaEntrega == null ? '' : String(record.notaEntrega);
+        const canEdit = !!window.permissions?.canEdit;
+        cell.title = raw || (canEdit ? 'Clic para escribir' : '');
+        cell.innerHTML = raw ? sanitizeHTML(raw) : `<span style="color:var(--text-secondary);opacity:0.55;">${canEdit ? '+' : '&mdash;'}</span>`;
+    },
+
+    _startNoteEdit(cell) {
+        if (!window.permissions?.canEdit || cell.querySelector('input')) return;
+        const record = this.records.find(item => item.id === cell.dataset.entregasNoteId);
+        if (!record) return;
+        const current = record.notaEntrega == null ? '' : String(record.notaEntrega);
+        cell.innerHTML = `<input type="text" value="${sanitizeHTML(current)}" placeholder="Escribir..." style="width:100%;min-width:160px;box-sizing:border-box;padding:0.28rem 0.4rem;border:1px solid #2563eb;border-radius:6px;background:var(--bg-primary,#fff);color:inherit;font:inherit;outline:none;">`;
+        const input = cell.querySelector('input');
+        let busy = false;
+        const paint = () => this._paintNote(cell, record);
+        const finish = (value) => {
+            if (busy) return;
+            busy = true;
+            this._saveNota(record, value, paint);
+        };
+        input.addEventListener('keydown', (event) => {
+            if (event.key === 'Enter') { event.preventDefault(); finish(input.value.trim()); }
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                if (busy) return;
+                busy = true;
+                paint();
+            }
+        });
+        input.addEventListener('blur', () => finish(input.value.trim()));
+        input.focus();
+        input.select();
+    },
+
+    async _saveNota(record, value, paint) {
+        const current = record.notaEntrega == null ? '' : String(record.notaEntrega);
+        if (value !== current) {
+            try {
+                await firebase.firestore().collection('interlogic').doc(record.id).update({
+                    notaEntrega: value || firebase.firestore.FieldValue.delete()
+                });
+                if (value) record.notaEntrega = value;
+                else delete record.notaEntrega;
+                showToast('Observación guardada', 'success');
+            } catch (error) {
+                showToast('Error al guardar: ' + error.message, 'error');
+            }
+        }
+        paint();
     },
 
     _cellValue(record, column) {
@@ -303,7 +370,10 @@ const Entregas = {
     },
 
     _saveColumns() {
-        try { localStorage.setItem('entregas_cols', JSON.stringify(this.visibleColumns)); } catch (error) { console.warn('localStorage:', error); }
+        try {
+            localStorage.setItem('entregas_cols', JSON.stringify(this.visibleColumns));
+            localStorage.setItem('entregas_cols_user', '1');
+        } catch (error) { console.warn('localStorage:', error); }
     },
 
     _clearHiddenFilters() {
@@ -430,12 +500,12 @@ const Entregas = {
         if (summaryEl) {
             summaryEl.innerHTML = `
                 <div style="display:grid;grid-template-columns:${this.isMobile ? '1fr 1fr' : 'repeat(6, 1fr)'};gap:0.65rem;margin-bottom:1rem;">
-                    ${this._summaryCard('Contado', formatCurrency(summary.contado), '#047857')}
-                    ${this._summaryCard('Crédito', formatCurrency(summary.credito), '#6d28d9')}
-                    ${this._summaryCard('Total', formatCurrency(summary.total), '#1e40af')}
-                    ${this._summaryCard('Días promedio', summary.avgDays.toFixed(1), '#92400e')}
-                    ${this._summaryCard('Entregados', formatNumber(summary.count), '#0f766e')}
-                    ${this._summaryCard('Pendientes', formatNumber(summary.pending), '#dc2626')}
+                    ${this._summaryCard('Contado', formatCurrency(summary.contado), '#059669')}
+                    ${this._summaryCard('Crédito', formatCurrency(summary.credito), '#7c3aed')}
+                    ${this._summaryCard('Total', formatCurrency(summary.total), '#2563eb')}
+                    ${this._summaryCard('Días promedio', summary.avgDays.toFixed(1), '#d97706')}
+                    ${this._summaryCard('Entregados', formatNumber(summary.count), '#0d9488')}
+                    ${this._summaryCard('Pendientes', formatNumber(summary.pending), '#e11d48')}
                 </div>
             `;
         }
@@ -463,8 +533,8 @@ const Entregas = {
 
     _summaryCard(label, value, color) {
         return `
-            <div style="background:var(--bg-secondary,#f8fafc);border:1px solid var(--border-color,#e5e7eb);border-radius:10px;padding:0.75rem;">
-                <div style="font-size:0.72rem;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-secondary);">${label}</div>
+            <div style="background:color-mix(in srgb, ${color} 26%, var(--bg-primary,#fff));border:1px solid color-mix(in srgb, ${color} 75%, transparent);border-radius:10px;padding:0.75rem;">
+                <div style="font-size:0.72rem;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:${color};">${label}</div>
                 <div style="font-size:${this.isMobile ? '1rem' : '1.15rem'};font-weight:800;color:${color};margin-top:0.2rem;">${value}</div>
             </div>
         `;
@@ -596,10 +666,10 @@ const Entregas = {
     },
 
     _rowStyle(record) {
-        if (record.anulado === true) return 'background:color-mix(in srgb, #b91c1c 16%, var(--bg-primary,#fff));box-shadow:inset 4px 0 0 0 #b91c1c;';
-        if (record.estadoEntrega === 'devolucion') return 'background:color-mix(in srgb, #7c3aed 16%, var(--bg-primary,#fff));box-shadow:inset 4px 0 0 0 #7c3aed;';
-        if (record.estadoEntrega === 'no_entregado') return 'background:color-mix(in srgb, #b45309 16%, var(--bg-primary,#fff));box-shadow:inset 4px 0 0 0 #b45309;';
-        if (record.entregado === true) return 'background:color-mix(in srgb, #0d9488 16%, var(--bg-primary,#fff));box-shadow:inset 4px 0 0 0 #0d9488;';
+        if (record.anulado === true) return 'background:color-mix(in srgb, #dc2626 50%, var(--bg-primary,#fff));box-shadow:inset 6px 0 0 0 #dc2626;';
+        if (record.estadoEntrega === 'devolucion') return 'background:color-mix(in srgb, #9333ea 50%, var(--bg-primary,#fff));box-shadow:inset 6px 0 0 0 #9333ea;';
+        if (record.estadoEntrega === 'no_entregado') return 'background:color-mix(in srgb, #ea580c 50%, var(--bg-primary,#fff));box-shadow:inset 6px 0 0 0 #ea580c;';
+        if (record.entregado === true) return 'background:color-mix(in srgb, #10b981 50%, var(--bg-primary,#fff));box-shadow:inset 6px 0 0 0 #10b981;';
         return '';
     },
 
@@ -644,7 +714,7 @@ const Entregas = {
                         ${filtered.map(record => `
                             <tr class="${record.entregado === true ? 'il-row-entregada' : ''}" style="border-top:1px solid var(--border-color,#e5e7eb);${this._rowStyle(record)}">
                                 ${canEdit ? `<td style="padding:0.65rem 0.25rem;"><input type="checkbox" data-entregas-select="${sanitizeHTML(record.id)}" ${this.selected.has(record.id) ? 'checked' : ''}></td>` : ''}
-                                ${cols.map(column => `<td style="padding:0.65rem;${column.money || column.numeric ? 'text-align:right;white-space:nowrap;' : ''}">${this._cellValue(record, column)}</td>`).join('')}
+                                ${cols.map(column => column.editable ? this._noteCell(record, canEdit) : `<td style="padding:0.65rem;${column.money || column.numeric ? 'text-align:right;white-space:nowrap;' : ''}">${this._cellValue(record, column)}</td>`).join('')}
                             </tr>
                         `).join('')}
                     </tbody>
