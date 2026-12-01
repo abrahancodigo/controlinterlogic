@@ -152,7 +152,7 @@ Sin esto el cliente sigue viendo la version vieja y el bug "no se arregla".
 
 ### localStorage (claves en uso)
 `dalse-theme`, `dalse-theme-default:<uid>`, `dalse-remembered-user`, `il_hidden_cols`,
-`il_col_order`, `il_last_values`, `ux-compact`, `entregas_cols`. No renombres estas
+`il_col_order`, `il_last_values`, `ux-compact`, `entregas_cols`, `entregas_cols_user`. No renombres estas
 claves: rompen preferencias ya guardadas en los navegadores de los usuarios.
 
 ### Commits
@@ -167,14 +167,31 @@ claves: rompen preferencias ya guardadas en los navegadores de los usuarios.
 `verify.js`, nadie lo corre por ti.
 
 ```bash
-node verify.js          # errores -> exit 1
-node verify.js --strict # los avisos tambien fallan
+node verify.js             # errores -> exit 1
+node verify.js --strict    # los avisos tambien fallan
+node verify.js --base REF  # compara el bump contra REF (p. ej. HEAD~1 o
+                           # origin/main) para cubrir cambios ya commiteados
 ```
 
 `verify.js` (solo Node nativo, sin dependencias) comprueba:
-1. `node --check` sobre los **33** `.js` de `public/js/` (recursivo).
-2. Funciones globales declaradas en mas de un archivo (colision de scope global).
-3. Que el `?v=N` en `index.html` haya subido para cada JS/CSS modificado segun git.
+1. `node --check` sobre todos los `.js` de `public/js/` (recursivo).
+2. Globales duplicados entre archivos. Un `const`/`let`/`class` de nivel superior
+   repetido en dos archivos es un **SyntaxError en runtime** (la app muere y
+   `node --check` no lo ve) y falla como error; `function`/`var`/`window.x`
+   repetidos solo avisan.
+3. Assets: cada `src`/`href` local de `index.html` existe en disco, y todo
+   `.js`/`.css` de `public/` esta referenciado (salvo la allowlist de
+   `signature-pad.js`).
+4. Modulos: claves repetidas en `ModuleRegistry.register` (error) y desajustes
+   entre registro, `AccessControl.modules` y `data-module` del nav (avisos) —
+   automatiza el "tocar 4 sitios" de arriba.
+5. Bump: que el `?v=N` en `index.html` haya subido para cada JS/CSS modificado
+   segun git, **incluidos archivos nuevos sin trackear** (si no tenia `?v=`, es
+   error: agregale `?v=1`).
+
+Sin `--base`, el bump solo cubre cambios sin commitear (git diff contra `HEAD`);
+si el arbol esta limpio no hay nada que verificar y verify lo avisa. Despues de
+commitear usa `--base` para no tener falsa seguridad.
 
 Si falla por el bump es lo esperado: sube el `?v=` y vuelve a correrlo hasta que pase.
 
