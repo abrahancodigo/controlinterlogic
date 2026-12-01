@@ -10,6 +10,11 @@ const Compras = {
     searchQuery: '',
     IVA_RATE: 0.13,
     _previewEl: null,
+    MAX_IMAGES: 4,
+    existingImages: [],
+    selectedImages: [],
+    _removedImages: [],
+    _objectUrls: [],
 
     async render() {
         if (window.innerWidth <= 768) {
@@ -114,7 +119,7 @@ const Compras = {
             '<br><button class="btn btn-secondary" style="margin-top:.75rem;" onclick="Compras.loadRecords()">Reintentar</button></div>';
 
         const body = document.getElementById('oc-table-body');
-        if (body) body.innerHTML = '<tr><td colspan="7" style="padding:0;">' + row + '</td></tr>';
+        if (body) body.innerHTML = '<tr><td colspan="8" style="padding:0;">' + row + '</td></tr>';
 
         const list = document.getElementById('oc-m-list');
         if (list) list.innerHTML = row;
@@ -187,11 +192,12 @@ const Compras = {
                                 <th style="text-align:center;">Partidas</th>
                                 <th style="text-align:right;">Total</th>
                                 <th>Estado</th>
+                                <th style="text-align:center;">Imágenes</th>
                                 <th>Acciones</th>
                             </tr>
                         </thead>
                         <tbody id="oc-table-body">
-                            <tr><td colspan="7" style="text-align:center;padding:2rem;">Cargando órdenes...</td></tr>
+                            <tr><td colspan="8" style="text-align:center;padding:2rem;">Cargando órdenes...</td></tr>
                         </tbody>
                     </table>
                 </div>
@@ -212,6 +218,11 @@ const Compras = {
                 const edit = e.target.closest('.oc-edit');
                 if (edit) {
                     this.showForm(edit.dataset.id);
+                    return;
+                }
+                const thumb = e.target.closest('.oc-thumb');
+                if (thumb) {
+                    this._viewImages(thumb.dataset.id, Number(thumb.dataset.index) || 0);
                     return;
                 }
                 const pdf = e.target.closest('.oc-pdf');
@@ -239,13 +250,14 @@ const Compras = {
         const canDelete = !!window.permissions?.canDelete;
 
         if (!this.filtered.length) {
-            body.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:2rem;color:var(--text-secondary);">No hay órdenes de compra registradas</td></tr>';
+            body.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:2rem;color:var(--text-secondary);">No hay órdenes de compra registradas</td></tr>';
             return;
         }
 
         body.innerHTML = this.filtered.map(order => {
             const totals = this._totals(order.partidas);
             const fecha = this._toDate(order.fecha);
+            const imagenes = this._imagenes(order);
             return `<tr>
                 <td><strong>${this._esc(order.folio || '-')}</strong></td>
                 <td>${fecha ? formatDateShort(fecha) : '-'}</td>
@@ -253,6 +265,7 @@ const Compras = {
                 <td style="text-align:center;">${this._partidasCount(order)}</td>
                 <td style="text-align:right;"><strong>${formatCurrency(totals.total)}</strong></td>
                 <td>${this._estadoBadge(order)}</td>
+                <td style="text-align:center;">${this._thumbStripHtml(order, imagenes)}</td>
                 <td class="actions-cell">
                     <button class="btn-icon btn-secondary oc-pdf" data-id="${order.id}" title="Imprimir / PDF">🖨️</button>
                     ${canEdit ? `<button class="btn-icon btn-secondary oc-edit" data-id="${order.id}" title="Editar">✏️</button>` : ''}
@@ -321,6 +334,11 @@ const Compras = {
         const list = document.getElementById('oc-m-list');
         if (list) {
             list.addEventListener('click', (e) => {
+                const img = e.target.closest('.oc-m-img');
+                if (img) {
+                    this._viewImages(img.dataset.id, Number(img.dataset.index) || 0);
+                    return;
+                }
                 const pdf = e.target.closest('.oc-m-pdf');
                 if (pdf) {
                     this.showPdfPreview(pdf.dataset.id);
@@ -355,6 +373,7 @@ const Compras = {
         list.innerHTML = this.filtered.map(order => {
             const totals = this._totals(order.partidas);
             const fecha = this._toDate(order.fecha);
+            const imagenes = this._imagenes(order);
             const estado = (order.estado || 'pendiente');
             const color = estado === 'recibida' ? '#16a34a' : estado === 'cancelada' ? '#ef4444' : '#f59e0b';
             return `<div class="m-data-card oc-m-card" data-id="${order.id}" style="display:block;cursor:pointer;">
@@ -367,6 +386,7 @@ const Compras = {
                     <span>${fecha ? formatDateShort(fecha) : '-'} · ${this._partidasCount(order)} partida(s)</span>
                     <strong style="font-size:.92rem;">${formatCurrency(totals.total)}</strong>
                 </div>
+                ${imagenes.length ? `<div style="display:flex;gap:.35rem;margin-top:.55rem;flex-wrap:wrap;">${imagenes.slice(0, 4).map((url, idx) => `<img class="oc-m-img" src="${sanitizeUrl(url) || ''}" data-id="${order.id}" data-index="${idx}" alt="Imagen ${idx + 1}" style="width:46px;height:46px;border-radius:10px;object-fit:cover;border:1px solid var(--border-color);">`).join('')}</div>` : ''}
                 <div style="display:flex;gap:.4rem;margin-top:.55rem;">
                     <button class="btn btn-secondary oc-m-pdf" data-id="${order.id}" style="flex:1;border-radius:16px;font-size:.75rem;">🖨️ PDF</button>
                     ${canDelete ? `<button class="btn btn-danger oc-m-del" data-id="${order.id}" style="border-radius:16px;font-size:.75rem;">🗑️</button>` : ''}
@@ -434,6 +454,11 @@ const Compras = {
 
         const order = isEdit ? this.records.find(r => r.id === id) : null;
         if (isEdit && !order) return;
+
+        this._releaseObjectUrls();
+        this.existingImages = this._imagenes(order).slice();
+        this.selectedImages = [];
+        this._removedImages = [];
 
         const fecha = this._toDate(order?.fecha);
         const fechaValue = fecha ? formatDateForInput(fecha) : formatDateForInput(new Date());
@@ -506,6 +531,25 @@ const Compras = {
                         <textarea id="oc-notas" rows="2" placeholder="Observaciones de la orden">${this._esc(order?.notas || '')}</textarea>
                     </div>
 
+                    <div style="margin-top:1.25rem;">
+                        <div style="display:flex;justify-content:space-between;align-items:center;gap:.5rem;margin-bottom:.5rem;">
+                            <label style="font-weight:600;margin:0;">Imágenes <span style="font-weight:400;color:var(--text-secondary);">(opcional)</span></label>
+                            <span class="image-counter" id="oc-image-counter">0/${this.MAX_IMAGES}</span>
+                        </div>
+                        <div class="upload-zone" id="oc-upload-area" style="padding:1.1rem;">
+                            <input type="file" id="oc-images" accept="image/*" multiple style="display:none;">
+                            <div class="upload-zone-content">
+                                <div class="upload-zone-icon" style="width:44px;height:44px;border-radius:12px;">
+                                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                                </div>
+                                <p class="upload-zone-title">Arrastra las imágenes aquí</p>
+                                <p class="upload-zone-subtitle">o <span class="upload-zone-link">haz clic para seleccionar</span></p>
+                                <p class="upload-zone-hint">Máx. ${this.MAX_IMAGES} imágenes • JPG/PNG/WEBP • 5 MB cada una</p>
+                            </div>
+                        </div>
+                        <div id="oc-image-previews" class="image-previews"></div>
+                    </div>
+
                     <div style="display:flex;gap:1rem;justify-content:flex-end;margin-top:1.5rem;">
                         <button type="button" class="btn btn-secondary" id="oc-cancel">Cancelar</button>
                         <button type="submit" class="btn btn-primary" id="oc-save">${isEdit ? 'Guardar Cambios' : 'Crear Orden'}</button>
@@ -515,7 +559,7 @@ const Compras = {
         `;
 
         document.body.appendChild(modal);
-        modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+        modal.onclick = (e) => { if (e.target === modal) this._closeFormModal(modal); };
 
         const partidasContainer = document.getElementById('oc-partidas');
         partidasContainer.innerHTML = partidas.map(p => this._partidaRowHtml(p)).join('');
@@ -537,7 +581,48 @@ const Compras = {
             this._refreshFormTotals();
         });
 
-        document.getElementById('oc-cancel').addEventListener('click', () => modal.remove());
+        document.getElementById('oc-cancel').addEventListener('click', () => this._closeFormModal(modal));
+
+        const uploadArea = document.getElementById('oc-upload-area');
+        const imageInput = document.getElementById('oc-images');
+        const imagePreviews = document.getElementById('oc-image-previews');
+        if (uploadArea && imageInput) {
+            uploadArea.addEventListener('click', () => imageInput.click());
+            uploadArea.addEventListener('dragover', (e) => { e.preventDefault(); uploadArea.classList.add('dragover'); });
+            uploadArea.addEventListener('dragleave', () => uploadArea.classList.remove('dragover'));
+            uploadArea.addEventListener('drop', (e) => {
+                e.preventDefault();
+                uploadArea.classList.remove('dragover');
+                if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+                    this._handleImageSelection(e.dataTransfer.files);
+                }
+            });
+            imageInput.addEventListener('change', (e) => {
+                this._handleImageSelection(e.target.files);
+                imageInput.value = '';
+            });
+        }
+        if (imagePreviews) {
+            imagePreviews.addEventListener('click', (e) => {
+                const existing = e.target.closest('.btn-remove-existing');
+                if (existing) { this._removeExistingImage(Number(existing.dataset.index)); return; }
+                const selected = e.target.closest('.btn-remove-selected');
+                if (selected) { this._removeSelectedImage(Number(selected.dataset.index)); return; }
+                const card = e.target.closest('.preview-card');
+                if (card) {
+                    const isExisting = !card.classList.contains('preview-new');
+                    const images = isExisting ? this.existingImages.slice() : this._objectUrls.slice();
+                    if (images.length) {
+                        this._openGallery(images, {
+                            title: isExisting ? 'Imágenes guardadas' : 'Imágenes nuevas',
+                            subtitle: '',
+                            startIndex: Number(card.dataset.index) || 0
+                        });
+                    }
+                }
+            });
+        }
+        this._renderImagePreviews();
         this._refreshFormTotals();
 
         document.getElementById('oc-form').addEventListener('submit', async (e) => {
@@ -550,6 +635,294 @@ const Compras = {
                 setButtonLoading(saveBtn, false);
             }
         });
+    },
+
+    _thumbStripHtml(order, imagenes) {
+        if (!imagenes.length) return '<span style="color:var(--text-secondary);opacity:.45;">—</span>';
+        const visibles = imagenes.slice(0, 3);
+        const thumbs = visibles.map((url, index) => `<img class="oc-thumb" src="${sanitizeUrl(url) || ''}" data-id="${order.id}" data-index="${index}" alt="Imagen ${index + 1}" title="Ver imagen ${index + 1}" loading="lazy" style="width:34px;height:34px;border-radius:8px;object-fit:cover;border:1px solid var(--border-color);cursor:pointer;">`).join('');
+        const extra = imagenes.length > visibles.length ? `<span style="font-size:.7rem;font-weight:700;color:var(--text-secondary);">+${imagenes.length - visibles.length}</span>` : '';
+        return `<div style="display:flex;align-items:center;justify-content:center;gap:.3rem;">${thumbs}${extra}</div>`;
+    },
+
+    _imagenes(order) {
+        if (!order) return [];
+        if (Array.isArray(order.imagenes)) return order.imagenes.filter(Boolean);
+        return order.imageUrl ? [order.imageUrl] : [];
+    },
+
+    _releaseObjectUrls() {
+        (this._objectUrls || []).forEach(url => {
+            try { URL.revokeObjectURL(url); } catch (e) {}
+        });
+        this._objectUrls = [];
+    },
+
+    _closeFormModal(modal) {
+        this._releaseObjectUrls();
+        this.existingImages = [];
+        this.selectedImages = [];
+        this._removedImages = [];
+        if (modal) modal.remove();
+    },
+
+    _handleImageSelection(files) {
+        const total = this.existingImages.length + this.selectedImages.length;
+        const slots = this.MAX_IMAGES - total;
+        if (slots <= 0) {
+            showToast('Máximo ' + this.MAX_IMAGES + ' imágenes por orden.', 'warning');
+            return;
+        }
+        const all = Array.from(files || []);
+        const incoming = all.slice(0, slots);
+        if (all.length > slots) {
+            showToast('Solo se agregaron ' + slots + ' de ' + all.length + ' imágenes (máximo ' + this.MAX_IMAGES + ').', 'warning');
+        }
+        const valid = [];
+        let oversized = 0;
+        let notImage = 0;
+        incoming.forEach(file => {
+            if (file.size > 5 * 1024 * 1024) { oversized += 1; return; }
+            if (file.type && !file.type.startsWith('image/')) { notImage += 1; return; }
+            valid.push(file);
+        });
+        if (oversized) showToast('Algunas imágenes superan 5 MB y fueron descartadas.', 'warning');
+        if (notImage) showToast('Solo se permiten archivos de imagen (JPG/PNG/WEBP).', 'warning');
+        if (!valid.length) return;
+        this.selectedImages.push(...valid);
+        this._renderImagePreviews();
+    },
+
+    _renderImagePreviews() {
+        const container = document.getElementById('oc-image-previews');
+        const counter = document.getElementById('oc-image-counter');
+        const total = this.existingImages.length + this.selectedImages.length;
+        if (counter) counter.textContent = (total) + '/' + this.MAX_IMAGES;
+        if (!container) return;
+
+        this._releaseObjectUrls();
+        let html = this.existingImages.map((url, index) => `
+            <div class="preview-card" data-index="${index}">
+                <img src="${sanitizeUrl(url) || ''}" alt="Imagen ${index + 1}">
+                <button type="button" class="preview-remove btn-remove-existing" data-index="${index}" title="Quitar imagen" style="width:24px;height:24px;top:4px;right:4px;font-size:12px;line-height:1;">✕</button>
+            </div>`).join('');
+
+        html += this.selectedImages.map((file, index) => {
+            const objectUrl = URL.createObjectURL(file);
+            this._objectUrls.push(objectUrl);
+            return `
+            <div class="preview-card preview-new" data-index="${index}">
+                <img src="${objectUrl}" alt="Nueva imagen ${index + 1}">
+                <span class="preview-badge">Nueva</span>
+                <button type="button" class="preview-remove btn-remove-selected" data-index="${index}" title="Quitar imagen" style="width:24px;height:24px;top:4px;right:4px;font-size:12px;line-height:1;">✕</button>
+            </div>`;
+        }).join('');
+
+        container.innerHTML = html;
+    },
+
+    _removeExistingImage(index) {
+        const [removed] = this.existingImages.splice(index, 1);
+        if (removed) this._removedImages.push(removed);
+        this._renderImagePreviews();
+    },
+
+    _removeSelectedImage(index) {
+        this.selectedImages.splice(index, 1);
+        this._renderImagePreviews();
+    },
+
+    _compressImage(file, maxSide = 1600, quality = 0.82) {
+        return new Promise((resolve) => {
+            if (!file || !file.type || !file.type.startsWith('image/')) return resolve(file);
+            if (typeof URL === 'undefined' || typeof document === 'undefined') return resolve(file);
+            const objectUrl = URL.createObjectURL(file);
+            const img = new Image();
+            let settled = false;
+            let timer = null;
+            const finish = (result) => {
+                if (settled) return;
+                settled = true;
+                if (timer) clearTimeout(timer);
+                URL.revokeObjectURL(objectUrl);
+                resolve(result);
+            };
+            timer = setTimeout(() => finish(file), 15000);
+            img.onload = () => {
+                try {
+                    let { width, height } = img;
+                    const scale = Math.min(1, maxSide / Math.max(width, height));
+                    width = Math.round(width * scale);
+                    height = Math.round(height * scale);
+                    const canvas = document.createElement('canvas');
+                    canvas.width = width;
+                    canvas.height = height;
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0, width, height);
+                    canvas.toBlob((blob) => {
+                        if (!blob || blob.size >= file.size) return finish(file);
+                        try {
+                            const baseName = (file.name || 'imagen').replace(/\.[^.]+$/, '');
+                            finish(new File([blob], `${baseName}.jpg`, { type: 'image/jpeg', lastModified: Date.now() }));
+                        } catch (err) {
+                            finish(file);
+                        }
+                    }, 'image/jpeg', quality);
+                } catch (err) {
+                    finish(file);
+                }
+            };
+            img.onerror = () => finish(file);
+            img.src = objectUrl;
+        });
+    },
+
+    async _uploadImages(orderId, files) {
+        const storage = firebase.storage();
+        const urls = [];
+        const uploadedPaths = [];
+        for (let i = 0; i < files.length; i++) {
+            const file = await this._compressImage(files[i]);
+            const ext = (file.name.split('.').pop() || 'jpg').toLowerCase();
+            const safeExt = /^[a-z0-9]+$/.test(ext) ? ext : 'jpg';
+            const path = `deliveries/ordenesCompra/${orderId}/${Date.now()}_${i}_${Math.random().toString(36).slice(2, 11)}.${safeExt}`;
+            try {
+                const ref = storage.ref(path);
+                const mimeType = file.type && file.type.startsWith('image/') ? file.type : 'image/jpeg';
+                const blob = file.slice(0, file.size, mimeType);
+                await ref.put(blob, { contentType: mimeType });
+                urls.push(await ref.getDownloadURL());
+                uploadedPaths.push(path);
+            } catch (error) {
+                for (const uploaded of uploadedPaths) {
+                    try { await storage.ref(uploaded).delete(); } catch (e) {}
+                }
+                throw error;
+            }
+        }
+        return urls;
+    },
+
+    async _saveImages(orderId) {
+        if (!orderId) return;
+        const nuevas = this.selectedImages.slice();
+        const quitadas = this._removedImages.slice();
+        if (!nuevas.length && !quitadas.length) return;
+
+        let subidas = [];
+        if (nuevas.length) {
+            try {
+                subidas = await this._uploadImages(orderId, nuevas);
+            } catch (error) {
+                console.error('Error al subir imágenes de la orden:', error);
+                showToast('La orden se guardó, pero no se pudieron subir las imágenes nuevas.', 'warning', 6000);
+            }
+        }
+
+        try {
+            await firebase.firestore().collection('ordenesCompra').doc(orderId).update({
+                imagenes: [...this.existingImages, ...subidas]
+            });
+        } catch (error) {
+            console.error('Error al guardar imágenes de la orden:', error);
+            showToast('La orden se guardó, pero no se pudieron enlazar las imágenes.', 'warning', 6000);
+        }
+
+        if (quitadas.length) {
+            const storage = firebase.storage();
+            for (const url of quitadas) {
+                try { await storage.refFromURL(url).delete(); } catch (e) {}
+            }
+        }
+    },
+
+    _viewImages(id, startIndex = 0) {
+        const order = this.records.find(r => r.id === id);
+        if (!order) return;
+        const imagenes = this._imagenes(order);
+        if (!imagenes.length) return;
+        this._openGallery(imagenes, {
+            title: order.folio || 'Orden de compra',
+            subtitle: order.proveedor || '',
+            startIndex
+        });
+    },
+
+    _openGallery(imagenes, options) {
+        if (!imagenes || !imagenes.length) return;
+        this._closeGallery();
+        const opts = options || {};
+        let index = Math.min(Math.max(Number(opts.startIndex) || 0, 0), imagenes.length - 1);
+        const many = imagenes.length > 1;
+        const slideHtml = (i) => `<div class="lightbox-slide"><img src="${sanitizeUrl(imagenes[i]) || ''}" alt="Imagen ${i + 1}"></div>`;
+
+        const modal = document.createElement('div');
+        modal.className = 'modal-backdrop';
+        modal.id = 'oc-gallery';
+        modal.innerHTML = `
+            <div class="lightbox-container">
+                <div class="lightbox-header">
+                    <div>
+                        <h3>📷 ${this._esc(opts.title || 'Imágenes')}</h3>
+                        <p>${this._esc(opts.subtitle || '')}${opts.subtitle ? ' · ' : ''}${imagenes.length} imagen${many ? 'es' : ''}</p>
+                    </div>
+                    <button type="button" class="lightbox-close" data-oc-gal="close" title="Cerrar">✕</button>
+                </div>
+                <div class="lightbox-main">
+                    ${many ? '<button type="button" class="lightbox-nav lightbox-prev" data-oc-gal="prev" title="Anterior">‹</button>' : ''}
+                    <div class="lightbox-slide-area" id="oc-gal-slide">${slideHtml(index)}</div>
+                    ${many ? '<button type="button" class="lightbox-nav lightbox-next" data-oc-gal="next" title="Siguiente">›</button>' : ''}
+                </div>
+                ${many ? `<div class="lightbox-counter" id="oc-gal-counter">${index + 1} / ${imagenes.length}</div>
+                <div class="lightbox-thumbs" id="oc-gal-thumbs">
+                    ${imagenes.map((url, i) => `<div class="lightbox-thumb${i === index ? ' active' : ''}" data-index="${i}" title="Ver imagen ${i + 1}"><img src="${sanitizeUrl(url) || ''}" alt="Miniatura ${i + 1}"></div>`).join('')}
+                </div>` : ''}
+            </div>
+        `;
+        document.body.appendChild(modal);
+        this._galleryEl = modal;
+
+        const paint = () => {
+            const slide = document.getElementById('oc-gal-slide');
+            if (slide) slide.innerHTML = slideHtml(index);
+            const counter = document.getElementById('oc-gal-counter');
+            if (counter) counter.textContent = (index + 1) + ' / ' + imagenes.length;
+            modal.querySelectorAll('#oc-gal-thumbs .lightbox-thumb').forEach((thumb, i) => {
+                thumb.classList.toggle('active', i === index);
+            });
+        };
+
+        modal.addEventListener('click', (e) => {
+            if (e.target === modal) { this._closeGallery(); return; }
+            const action = e.target.closest('[data-oc-gal]');
+            if (action) {
+                const kind = action.dataset.ocGal;
+                if (kind === 'close') { this._closeGallery(); return; }
+                if (kind === 'prev') { index = (index - 1 + imagenes.length) % imagenes.length; paint(); return; }
+                if (kind === 'next') { index = (index + 1) % imagenes.length; paint(); return; }
+            }
+            const thumb = e.target.closest('#oc-gal-thumbs .lightbox-thumb');
+            if (thumb) { index = Number(thumb.dataset.index) || 0; paint(); }
+        });
+
+        this._galleryKeyHandler = (e) => {
+            if (e.key === 'Escape') { this._closeGallery(); return; }
+            if (imagenes.length < 2) return;
+            if (e.key === 'ArrowLeft') { index = (index - 1 + imagenes.length) % imagenes.length; paint(); }
+            if (e.key === 'ArrowRight') { index = (index + 1) % imagenes.length; paint(); }
+        };
+        document.addEventListener('keydown', this._galleryKeyHandler);
+    },
+
+    _closeGallery() {
+        if (this._galleryKeyHandler) {
+            document.removeEventListener('keydown', this._galleryKeyHandler);
+            this._galleryKeyHandler = null;
+        }
+        if (this._galleryEl) {
+            this._galleryEl.remove();
+            this._galleryEl = null;
+        }
     },
 
     async _save(id, modal) {
@@ -595,6 +968,8 @@ const Compras = {
             updatedByName: window.currentUserData?.displayName || 'Usuario'
         };
 
+        let targetId = id || null;
+
         try {
             if (id) {
                 await db.collection('ordenesCompra').doc(id).update(data);
@@ -610,10 +985,12 @@ const Compras = {
                 data.createdBy = firebase.auth().currentUser?.uid || null;
                 data.createdByName = window.currentUserData?.displayName || 'Usuario';
                 data.createdAt = firebase.firestore.FieldValue.serverTimestamp();
-                await db.collection('ordenesCompra').add(data);
+                const created = await db.collection('ordenesCompra').add(data);
+                targetId = created.id;
                 showToast('✓ Orden creada', 'success');
             }
-            if (modal) modal.remove();
+            await this._saveImages(targetId);
+            this._closeFormModal(modal);
             await this.loadRecords();
         } catch (error) {
             console.error('Error al guardar orden de compra:', error);
@@ -650,6 +1027,10 @@ const Compras = {
 
         try {
             await firebase.firestore().collection('ordenesCompra').doc(id).delete();
+            const storage = firebase.storage();
+            for (const url of this._imagenes(order)) {
+                try { await storage.refFromURL(url).delete(); } catch (e) {}
+            }
             this.records = this.records.filter(r => r.id !== id);
             this.applyFilters();
             showToast('Orden eliminada', 'success');
@@ -896,6 +1277,8 @@ const Compras = {
 
     cleanup() {
         this._closePreview();
+        this._closeGallery();
+        this._releaseObjectUrls();
         this.searchQuery = '';
     }
 };
