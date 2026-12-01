@@ -607,7 +607,10 @@ const Compras = {
             });
         }
         if (uploadArea && imageInput) {
-            uploadArea.addEventListener('click', () => imageInput.click());
+            uploadArea.addEventListener('click', (e) => {
+                if (e.target.closest('input[type="file"], button')) return;
+                imageInput.click();
+            });
             uploadArea.addEventListener('dragover', (e) => { e.preventDefault(); uploadArea.classList.add('dragover'); });
             uploadArea.addEventListener('dragleave', () => uploadArea.classList.remove('dragover'));
             uploadArea.addEventListener('drop', (e) => {
