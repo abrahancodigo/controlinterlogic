@@ -4001,6 +4001,13 @@ tbody tr:hover {
     position: relative;
 }
 
+.lightbox-slide-area {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
 .lightbox-slide {
     width: 100%;
     max-height: 450px;
