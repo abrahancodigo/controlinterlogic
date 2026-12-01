@@ -538,6 +538,7 @@ const Compras = {
                         </div>
                         <div class="upload-zone" id="oc-upload-area" style="padding:1.1rem;">
                             <input type="file" id="oc-images" accept="image/*" multiple style="display:none;">
+                            <input type="file" id="oc-camera" accept="image/*" capture="environment" style="display:none;">
                             <div class="upload-zone-content">
                                 <div class="upload-zone-icon" style="width:44px;height:44px;border-radius:12px;">
                                     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
@@ -545,6 +546,10 @@ const Compras = {
                                 <p class="upload-zone-title">Arrastra las imágenes aquí</p>
                                 <p class="upload-zone-subtitle">o <span class="upload-zone-link">haz clic para seleccionar</span></p>
                                 <p class="upload-zone-hint">Máx. ${this.MAX_IMAGES} imágenes • JPG/PNG/WEBP • 5 MB cada una</p>
+                                <div style="display:flex;justify-content:center;gap:.5rem;margin-top:.9rem;flex-wrap:wrap;">
+                                    <button type="button" class="btn btn-secondary" id="oc-take-photo" style="font-size:.85rem;padding:.5rem .9rem;">📷 Tomar foto</button>
+                                    <button type="button" class="btn btn-secondary" id="oc-pick-gallery" style="font-size:.85rem;padding:.5rem .9rem;">🖼️ Elegir de galería</button>
+                                </div>
                             </div>
                         </div>
                         <div id="oc-image-previews" class="image-previews"></div>
@@ -585,7 +590,22 @@ const Compras = {
 
         const uploadArea = document.getElementById('oc-upload-area');
         const imageInput = document.getElementById('oc-images');
+        const cameraInput = document.getElementById('oc-camera');
         const imagePreviews = document.getElementById('oc-image-previews');
+        const takePhoto = document.getElementById('oc-take-photo');
+        const pickGallery = document.getElementById('oc-pick-gallery');
+        if (takePhoto && cameraInput) {
+            takePhoto.addEventListener('click', (e) => { e.stopPropagation(); cameraInput.click(); });
+        }
+        if (pickGallery && imageInput) {
+            pickGallery.addEventListener('click', (e) => { e.stopPropagation(); imageInput.click(); });
+        }
+        if (cameraInput) {
+            cameraInput.addEventListener('change', (e) => {
+                this._handleImageSelection(e.target.files);
+                cameraInput.value = '';
+            });
+        }
         if (uploadArea && imageInput) {
             uploadArea.addEventListener('click', () => imageInput.click());
             uploadArea.addEventListener('dragover', (e) => { e.preventDefault(); uploadArea.classList.add('dragover'); });
