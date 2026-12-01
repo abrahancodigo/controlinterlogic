@@ -228,6 +228,12 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // Preferencias de interfaz por usuario (columnas visibles, etc.)
+    // Cada usuario solo lee y escribe su propio documento.
+    match /userPrefs/{userId} {
+      allow read, write: if isAuthenticated() && request.auth.uid == userId;
+    }
+
     // Inventario Ivette collection
     match /ivette_movimientos/{movimientoId} {
       allow read: if isAuthenticated();

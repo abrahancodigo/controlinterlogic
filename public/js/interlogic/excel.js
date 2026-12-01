@@ -629,6 +629,7 @@ const InterlogicExcel = {
         }
         localStorage.setItem('il_hidden_cols', JSON.stringify(this.hiddenColumns));
         this.applyColumnVisibility();
+        this._savePrefs();
     },
 
     showAllColumns() {
@@ -639,13 +640,48 @@ const InterlogicExcel = {
             popup.querySelectorAll('input[type="checkbox"]').forEach(cb => cb.checked = true);
         }
         this.applyColumnVisibility();
+        this._savePrefs();
+    },
+
+    _prefsRef() {
+        const uid = firebase.auth().currentUser?.uid;
+        return uid ? firebase.firestore().collection('userPrefs').doc(uid) : null;
+    },
+
+    _savePrefs() {
+        const ref = this._prefsRef();
+        if (!ref) return;
+        ref.set({
+            ilHiddenColumns: this.hiddenColumns,
+            updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+        }, { merge: true }).catch((error) => {
+            console.warn('No se pudieron guardar las preferencias:', error);
+        });
+    },
+
+    async loadPrefs() {
+        const ref = this._prefsRef();
+        if (!ref) return;
+        const uid = ref.id;
+        if (this._prefsLoadedFor === uid) return;
+        this._prefsLoadedFor = uid;
+        try {
+            const snap = await ref.get();
+            if (!snap.exists) return;
+            const saved = snap.data().ilHiddenColumns;
+            if (!Array.isArray(saved)) return;
+            this.hiddenColumns = saved.filter(k => typeof k === 'string' && /^[A-Za-z0-9_]+$/.test(k));
+            localStorage.setItem('il_hidden_cols', JSON.stringify(this.hiddenColumns));
+            this.applyColumnVisibility();
+        } catch (error) {
+            this._prefsLoadedFor = null;
+            console.warn('No se pudieron cargar las preferencias:', error);
+        }
     },
 
     applyColumnVisibility() {
         let styleEl = document.getElementById('il-col-visibility-style');
         if (styleEl) styleEl.remove();
-
-        if (this.hiddenColumns.length === 0) return;
 
         const rules = [];
         this.hiddenColumns.forEach(colKey => {
@@ -658,6 +694,13 @@ const InterlogicExcel = {
             styleEl.id = 'il-col-visibility-style';
             styleEl.textContent = rules.join('\n');
             document.head.appendChild(styleEl);
+        }
+
+        const popup = document.getElementById('columns-popup');
+        if (popup) {
+            popup.querySelectorAll('input[type="checkbox"][data-col-key]').forEach(cb => {
+                cb.checked = !this.hiddenColumns.includes(cb.dataset.colKey);
+            });
         }
     }
 };

@@ -84,7 +84,7 @@ const InterlogicRender = {
                             <div class="filter-options-list" style="max-height: 300px;">
                                 ${this.columnDefs.filter(c => c.key !== 'acciones').map(col => `
                                     <label class="filter-option-item" style="cursor: pointer;">
-                                        <input type="checkbox" ${!this.hiddenColumns.includes(col.key) ? 'checked' : ''}
+                                        <input type="checkbox" data-col-key="${col.key}" ${!this.hiddenColumns.includes(col.key) ? 'checked' : ''}
                                                onchange="Interlogic.toggleColumn('${col.key}', this.checked)">
                                         <span>${col.label}</span>
                                     </label>
@@ -464,6 +464,7 @@ const InterlogicRender = {
         }, { signal });
 
         this.applyColumnVisibility();
+        this.loadPrefs();
 
         let mouseDownInsideFilter = false;
         document.addEventListener('mousedown', (e) => {
