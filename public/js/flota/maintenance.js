@@ -142,6 +142,9 @@ const FlotaMaintenance = {
 
         document.getElementById('mant-form').addEventListener('submit', async (e) => {
             e.preventDefault();
+            const btn = e.target.querySelector('button[type="submit"]');
+            if (btn && btn.disabled) return;
+            if (btn) btn.disabled = true;
             const fechaVal = document.getElementById('m-fecha').value;
             const [y, m, d] = fechaVal.split('-').map(Number);
             const data = {
@@ -176,6 +179,7 @@ const FlotaMaintenance = {
                 modal.remove();
             } catch (err) {
                 showToast('Error: ' + err.message, 'error');
+                if (btn) btn.disabled = false;
             }
         });
     }

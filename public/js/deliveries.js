@@ -14,6 +14,7 @@ const Deliveries = {
             }
         });
         this.activeModals = [];
+        this._pendingImage = null;
         this.hideImagePreview('delivery-image-preview');
         this.hideImagePreview('edit-image-preview');
     },
@@ -81,6 +82,10 @@ const Deliveries = {
                         <div class="form-group">
                             <label for="delivery-image">Imagen (opcional)</label>
                             <input type="file" id="delivery-image" accept="image/*" style="padding: 0.5rem;">
+                            <input type="file" id="delivery-camera" accept="image/*" capture="environment" style="display:none;">
+                            <div style="display:flex;gap:.5rem;margin-top:.5rem;flex-wrap:wrap;">
+                                <button type="button" class="btn btn-secondary" id="btn-delivery-take-photo" style="font-size:.85rem;padding:.5rem .9rem;">📷 Tomar foto</button>
+                            </div>
                             <div id="delivery-image-preview" style="display: none; margin-top: 0.75rem; text-align: center;">
                                 <img id="delivery-image-preview-img" src="" alt="Vista previa" style="max-height: 180px; max-width: 100%; border-radius: 0.5rem; border: 1px solid #e5e7eb;">
                                 <div style="display: flex; justify-content: center; align-items: center; gap: 0.5rem; margin-top: 0.5rem;">
@@ -165,13 +170,35 @@ const Deliveries = {
             if (newImageInput) {
                 newImageInput.addEventListener('change', () => {
                     const file = newImageInput.files && newImageInput.files[0];
+                    this._pendingImage = null;
                     this.showImagePreview(file, 'delivery-image-preview-img', 'delivery-image-preview', 'delivery-image-preview-name');
+                });
+            }
+            const cameraInput = document.getElementById('delivery-camera');
+            const btnTakePhoto = document.getElementById('btn-delivery-take-photo');
+            if (btnTakePhoto && cameraInput) {
+                btnTakePhoto.addEventListener('click', (e) => { e.preventDefault(); cameraInput.click(); });
+            }
+            if (cameraInput) {
+                cameraInput.addEventListener('change', () => {
+                    const file = cameraInput.files && cameraInput.files[0];
+                    if (file) this._pendingImage = file;
+                    if (file && newImageInput) {
+                        try {
+                            const dt = new DataTransfer();
+                            dt.items.add(file);
+                            newImageInput.files = dt.files;
+                        } catch (err) { }
+                    }
+                    this.showImagePreview(file, 'delivery-image-preview-img', 'delivery-image-preview', 'delivery-image-preview-name');
+                    cameraInput.value = '';
                 });
             }
             const btnClearImage = document.getElementById('btn-clear-delivery-image');
             if (btnClearImage) {
                 btnClearImage.addEventListener('click', () => {
                     if (newImageInput) newImageInput.value = '';
+                    this._pendingImage = null;
                     this.hideImagePreview('delivery-image-preview');
                 });
             }
@@ -323,8 +350,9 @@ const Deliveries = {
 
             // Handle image upload if present
             const imageInput = document.getElementById('delivery-image');
-            if (imageInput && imageInput.files && imageInput.files[0]) {
-                const file = await this.compressImage(imageInput.files[0]);
+            const imageFile = this._pendingImage || (imageInput && imageInput.files && imageInput.files[0]);
+            if (imageFile) {
+                const file = await this.compressImage(imageFile);
 
                 // Validate file size (max 5MB)
                 if (file.size > 5 * 1024 * 1024) {
@@ -475,6 +503,7 @@ const Deliveries = {
         if (form) {
             form.reset();
         }
+        this._pendingImage = null;
         this.hideImagePreview('delivery-image-preview');
         const fechaEl = document.getElementById('delivery-fecha');
         if (fechaEl) {
@@ -840,6 +869,10 @@ const Deliveries = {
                         </div>
                         <input type="hidden" id="delete-image-flag" value="false">
                         <input type="file" id="edit-image" accept="image/*" style="width: 100%; padding: 0.5rem;">
+                        <input type="file" id="edit-camera" accept="image/*" capture="environment" style="display:none;">
+                        <div style="display:flex;gap:.5rem;margin-top:.5rem;flex-wrap:wrap;">
+                            <button type="button" class="btn btn-secondary" id="btn-edit-take-photo" style="font-size:.85rem;padding:.5rem .9rem;">📷 Tomar foto</button>
+                        </div>
                         <div id="edit-image-preview" style="display: none; margin-top: 0.5rem; text-align: center;">
                             <img id="edit-image-preview-img" src="" alt="Nueva imagen" style="max-height: 140px; max-width: 100%; border-radius: 0.25rem; border: 1px solid #e5e7eb;">
                             <div id="edit-image-preview-name" style="font-size: 0.75rem; color: #6b7280; margin-top: 0.25rem; word-break: break-all;"></div>
@@ -868,12 +901,14 @@ const Deliveries = {
                 document.getElementById('image-preview-container').style.display = 'none';
                 document.getElementById('delete-image-flag').value = 'true';
                 document.getElementById('edit-image').value = ''; // Reset file input
+                this._pendingImage = null;
             };
         }
 
         // Image file input change handler to reset delete flag if new image selected
         document.getElementById('edit-image').onchange = (e) => {
             document.getElementById('delete-image-flag').value = 'false';
+            this._pendingImage = null;
             const file = e.target.files && e.target.files[0];
             this.showImagePreview(file, 'edit-image-preview-img', 'edit-image-preview', 'edit-image-preview-name');
             if (file) {
@@ -881,6 +916,33 @@ const Deliveries = {
                 if (previewContainer) previewContainer.style.display = 'none';
             }
         };
+
+        const editCameraInput = document.getElementById('edit-camera');
+        const btnEditTakePhoto = document.getElementById('btn-edit-take-photo');
+        if (btnEditTakePhoto && editCameraInput) {
+            btnEditTakePhoto.addEventListener('click', (e) => { e.preventDefault(); editCameraInput.click(); });
+        }
+        if (editCameraInput) {
+            editCameraInput.addEventListener('change', () => {
+                const file = editCameraInput.files && editCameraInput.files[0];
+                const editInput = document.getElementById('edit-image');
+                if (file) {
+                    this._pendingImage = file;
+                    if (editInput) {
+                        try {
+                            const dt = new DataTransfer();
+                            dt.items.add(file);
+                            editInput.files = dt.files;
+                        } catch (err) { }
+                    }
+                    document.getElementById('delete-image-flag').value = 'false';
+                    this.showImagePreview(file, 'edit-image-preview-img', 'edit-image-preview', 'edit-image-preview-name');
+                    const previewContainer = document.getElementById('image-preview-container');
+                    if (previewContainer) previewContainer.style.display = 'none';
+                }
+                editCameraInput.value = '';
+            });
+        }
 
         // Handle form submission
         const form = document.getElementById('edit-delivery-form');
@@ -926,8 +988,9 @@ const Deliveries = {
 
                 // Handle image upload if present
                 const imageInput = document.getElementById('edit-image');
-                if (imageInput && imageInput.files && imageInput.files[0]) {
-                    const file = await this.compressImage(imageInput.files[0]);
+                const imageFile = this._pendingImage || (imageInput && imageInput.files && imageInput.files[0]);
+                if (imageFile) {
+                    const file = await this.compressImage(imageFile);
 
                     // Validate file size (max 5MB)
                     if (file.size > 5 * 1024 * 1024) {
@@ -1283,6 +1346,7 @@ const Deliveries = {
     async renderMobile() {
         const contentArea = document.getElementById('content-area');
         this.isMobile = true;
+        const canCreate = window.permissions?.canCreate;
 
         contentArea.innerHTML = `
             <div style="padding: 0 0 8px 0;">
@@ -1290,7 +1354,7 @@ const Deliveries = {
                 <p style="font-size:0.78rem;color:#8e8e93;">Registro de entregas de muebles</p>
             </div>
             <div class="m-actions-bar">
-                <button class="btn btn-primary" id="md-btn-add" style="border-radius:20px;">➕ Nueva Entrega</button>
+                ${canCreate ? '<button class="btn btn-primary" id="md-btn-add" style="border-radius:20px;">➕ Nueva Entrega</button>' : ''}
                 <button class="btn" id="md-btn-refresh" style="border-radius:20px;">🔄 Actualizar</button>
             </div>
             <div class="m-data-list" id="md-data-list">
@@ -1300,7 +1364,8 @@ const Deliveries = {
 
         await this.loadDeliveries();
 
-        document.getElementById('md-btn-add').addEventListener('click', () => this.showMobileForm());
+        const mdAddBtn = document.getElementById('md-btn-add');
+        if (mdAddBtn) mdAddBtn.addEventListener('click', () => this.showMobileForm());
         document.getElementById('md-btn-refresh').addEventListener('click', () => this.loadDeliveries());
     },
 
@@ -1354,12 +1419,20 @@ const Deliveries = {
     },
 
     showMobileForm(id) {
+        if (id && !window.permissions?.canEdit) {
+            showToast('No tienes permisos para editar', 'error');
+            return;
+        }
+        if (!id && !window.permissions?.canCreate) {
+            showToast('No tienes permisos para crear', 'error');
+            return;
+        }
         const d = id ? this.deliveries.find(x => x.id === id) : null;
         const isEdit = !!d;
         this.closeAllModals();
         const sheet = document.createElement('div');
         this.activeModals.push(sheet);
-        sheet.innerHTML = '<div class="m-sheet-backdrop show" id="mdf-backdrop"></div><div class="m-bottom-sheet show" id="mdf-sheet"><div class="m-sheet-handle"></div><div class="m-sheet-header"><span class="m-sheet-title">' + (isEdit ? 'Editar Entrega' : 'Nueva Entrega') + '</span><button class="m-sheet-close" onclick="Deliveries.closeAllModals()">✕</button></div><div class="m-sheet-body"><div class="m-form-group"><label>Cliente</label><input type="text" id="mdf-cliente" value="' + sanitizeHTML(d?.cliente || '') + '"></div><div class="m-form-row"><div class="m-form-group"><label>Tienda</label><input type="text" id="mdf-tienda" value="' + sanitizeHTML(d?.tienda || '') + '"></div><div class="m-form-group"><label>Fecha</label><input type="date" id="mdf-fecha" value="' + (d?.fecha ? (typeof d.fecha === 'string' ? d.fecha.split('T')[0] : typeof d.fecha.toDate === 'function' ? formatDateForInput(d.fecha.toDate()) : String(d.fecha).split('T')[0]) : formatDateForInput(new Date())) + '"></div></div><div class="m-form-group"><label>Tipo de Mueble</label><select id="mdf-tipoMueble"><option>Sala</option><option>Comedor</option><option>Recámara</option><option>Colchón</option><option>Estufa</option><option>Refrigerador</option><option>Lavadora</option><option>Otro</option></select></div><div class="m-form-group"><label>Accesorios</label><textarea id="mdf-accesorios" rows="2">' + sanitizeHTML(d?.accesorios || '') + '</textarea></div></div><div class="m-sheet-footer"><button class="btn" onclick="Deliveries.closeAllModals()">Cancelar</button><button class="btn btn-primary" id="mdf-submit">' + (isEdit ? 'Guardar' : 'Crear') + '</button></div></div>';
+        sheet.innerHTML = '<div class="m-sheet-backdrop show" id="mdf-backdrop"></div><div class="m-bottom-sheet show" id="mdf-sheet"><div class="m-sheet-handle"></div><div class="m-sheet-header"><span class="m-sheet-title">' + (isEdit ? 'Editar Entrega' : 'Nueva Entrega') + '</span><button class="m-sheet-close" onclick="Deliveries.closeAllModals()">✕</button></div><div class="m-sheet-body"><div class="m-form-group"><label>Cliente</label><input type="text" id="mdf-cliente" value="' + sanitizeHTML(d?.cliente || '') + '"></div><div class="m-form-row"><div class="m-form-group"><label>Tienda</label><input type="text" id="mdf-tienda" value="' + sanitizeHTML(d?.tienda || '') + '"></div><div class="m-form-group"><label>Fecha</label><input type="date" id="mdf-fecha" value="' + (d?.fecha ? (typeof d.fecha === 'string' ? d.fecha.split('T')[0] : typeof d.fecha.toDate === 'function' ? formatDateForInput(d.fecha.toDate()) : String(d.fecha).split('T')[0]) : formatDateForInput(new Date())) + '"></div></div><div class="m-form-group"><label>Tipo de Mueble</label><select id="mdf-tipoMueble"><option>Sala</option><option>Comedor</option><option>Recámara</option><option>Colchón</option><option>Estufa</option><option>Refrigerador</option><option>Lavadora</option><option>Otro</option></select></div><div class="m-form-group"><label>Accesorios</label><textarea id="mdf-accesorios" rows="2">' + sanitizeHTML(d?.accesorios || '') + '</textarea></div><div class="m-form-group"><label>Imagen (opcional)</label><input type="file" id="mdf-image" accept="image/*" style="padding:0.4rem 0;"><input type="file" id="mdf-camera" accept="image/*" capture="environment" style="display:none;"><div style="display:flex;gap:.5rem;margin-top:.5rem;flex-wrap:wrap;"><button type="button" class="btn btn-secondary" id="mdf-take-photo" style="font-size:.85rem;padding:.5rem .9rem;">📷 Tomar foto</button></div><div id="mdf-image-preview" style="display:none;margin-top:.5rem;text-align:center;"><img id="mdf-image-preview-img" src="" alt="Vista previa" style="max-height:140px;max-width:100%;border-radius:.5rem;border:1px solid #e5e7eb;"><div id="mdf-image-preview-name" style="font-size:.75rem;color:#6b7280;margin-top:.25rem;word-break:break-all;"></div></div></div></div><div class="m-sheet-footer"><button class="btn" onclick="Deliveries.closeAllModals()">Cancelar</button><button class="btn btn-primary" id="mdf-submit">' + (isEdit ? 'Guardar' : 'Crear') + '</button></div></div>';
         document.body.appendChild(sheet);
 
         var tipoSelect = document.getElementById('mdf-tipoMueble');
@@ -1368,6 +1441,30 @@ const Deliveries = {
                 tipoSelect.appendChild(new Option(d.tipoMueble, d.tipoMueble));
             }
             tipoSelect.value = d.tipoMueble;
+        }
+
+        const mdfImageInput = document.getElementById('mdf-image');
+        const mdfCameraInput = document.getElementById('mdf-camera');
+        const btnMdfTakePhoto = document.getElementById('mdf-take-photo');
+        if (btnMdfTakePhoto && mdfCameraInput) {
+            btnMdfTakePhoto.addEventListener('click', (e) => { e.preventDefault(); mdfCameraInput.click(); });
+        }
+        if (mdfImageInput) {
+            mdfImageInput.addEventListener('change', () => {
+                const file = mdfImageInput.files && mdfImageInput.files[0];
+                this._pendingImage = file || null;
+                this.showImagePreview(file, 'mdf-image-preview-img', 'mdf-image-preview', 'mdf-image-preview-name');
+            });
+        }
+        if (mdfCameraInput) {
+            mdfCameraInput.addEventListener('change', () => {
+                const file = mdfCameraInput.files && mdfCameraInput.files[0];
+                if (file) {
+                    this._pendingImage = file;
+                    this.showImagePreview(file, 'mdf-image-preview-img', 'mdf-image-preview', 'mdf-image-preview-name');
+                }
+                mdfCameraInput.value = '';
+            });
         }
 
         document.getElementById('mdf-submit').addEventListener('click', async () => {
@@ -1388,15 +1485,44 @@ const Deliveries = {
             };
             try {
                 const db = firebase.firestore();
+                if (!isEdit) {
+                    data.folio = await this.generateFolio();
+                }
+                if (this._pendingImage) {
+                    try {
+                        const file = await this.compressImage(this._pendingImage);
+                        if (file.size > 5 * 1024 * 1024) {
+                            showToast('La imagen es demasiado grande. Máximo 5MB.', 'error');
+                            btn.disabled = false;
+                            btn.textContent = isEdit ? 'Guardar' : 'Crear';
+                            return;
+                        }
+                        const storage = firebase.storage();
+                        const fileExt = (file.name.split('.').pop() || 'jpg').toLowerCase();
+                        const fileName = `deliveries/${isEdit ? (d.folio || id) : data.folio}_${Date.now()}.${fileExt}`;
+                        const storageRef = storage.ref(fileName);
+                        const mimeType = file.type && file.type.startsWith('image/') ? file.type : 'image/jpeg';
+                        const snapshot = await storageRef.put(file, { contentType: mimeType });
+                        data.imageUrl = await snapshot.ref.getDownloadURL();
+                        data.imagePath = fileName;
+                    } catch (uploadError) {
+                        console.error('Error uploading image:', uploadError);
+                        const detalle = (uploadError && (uploadError.code || uploadError.message)) || 'desconocido';
+                        showToast(`No se pudo subir la imagen (${detalle}). La entrega se guardará sin imagen.`, 'warning');
+                    }
+                }
                 if (isEdit) {
                     await db.collection('deliveries').doc(id).update(data);
                 } else {
-                    data.folio = await this.generateFolio();
                     data.createdAt = firebase.firestore.FieldValue.serverTimestamp();
                     data.createdBy = firebase.auth().currentUser?.uid || '';
                     data.createdByName = window.currentUserData?.displayName || 'Usuario';
                     await db.collection('deliveries').add(data);
                 }
+                if (isEdit && data.imagePath && d.imagePath && d.imagePath !== data.imagePath) {
+                    try { await firebase.storage().ref(d.imagePath).delete(); } catch (e) {}
+                }
+                this._pendingImage = null;
                 showToast(isEdit ? 'Actualizado' : 'Creado', 'success');
                 document.getElementById('mdf-sheet').remove();
                 document.getElementById('mdf-backdrop').remove();

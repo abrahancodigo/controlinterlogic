@@ -267,7 +267,8 @@ const Dashboard = {
     <div class="dash-tabpanel" data-panel="tendencia" hidden>
     <div class="dash-charts-row" style="margin-top:16px;">
         <div class="dash-chart-card dash-chart-full">
-            <div class="dash-chart-header"><h3>Evolución mensual (últimos 6 meses)</h3><span class="dash-chart-total" id="dash-trend-total"></span></div>
+            <div class="dash-chart-header"><h3>Ventas por mes (últimos 6 meses)</h3><span class="dash-chart-total" id="dash-trend-total"></span></div>
+            <div id="dash-trend-summary" style="display:flex;flex-wrap:wrap;gap:.5rem .75rem;align-items:center;padding:0 18px 4px;font-size:.85rem;"></div>
             <div class="dash-chart-body" id="dash-trend-chart"></div>
         </div>
     </div>
@@ -1181,7 +1182,11 @@ const Dashboard = {
     /* ── Evolución mensual (tendencia) ── */
     async _loadMonthlyTrend() {
         const key = formatDateForInput(this.fechaFin) + '|' + JSON.stringify(this.dimFilters);
-        if (this._trendKey === key) { this._renderTrendTable(); return; }
+        if (this._trendKey === key) {
+            this._renderTrendTable();
+            if (this._trendMonths && this.charts.trend) this._renderTrend(this._trendMonths);
+            return;
+        }
         const box = document.getElementById('dash-trend-chart');
         if (box) box.innerHTML = '';
         const months = 6;
@@ -1230,18 +1235,37 @@ const Dashboard = {
         }
     },
 
+    _paintTrendSummaryColors() {
+        const sum = document.getElementById('dash-trend-summary');
+        if (!sum) return;
+        sum.style.color = document.documentElement.getAttribute('data-theme') === 'dark' ? '#e2e8f0' : '#0f172a';
+    },
+
     _renderTrend(buckets) {
         const total = buckets.reduce((a, b) => a + b.total, 0);
         const tt = document.getElementById('dash-trend-total');
         if (tt) tt.textContent = this.formatMoney(total);
+        const data = buckets.map(b => Number(b.total.toFixed(2)));
+        const sum = document.getElementById('dash-trend-summary');
+        if (sum) {
+            const last = buckets[buckets.length - 1];
+            const prev = buckets.length > 1 ? buckets[buckets.length - 2] : null;
+            const best = buckets.reduce((a, b) => (b.total > a.total ? b : a), buckets[0] || { label: '—', total: 0 });
+            let delta = null;
+            if (prev && prev.total > 0) delta = ((last.total - prev.total) / prev.total) * 100;
+            const up = delta !== null && delta >= 0;
+            const good = '#16a34a';
+            const bad = '#dc2626';
+            sum.innerHTML = `<span>Mejor mes: <strong>${best ? this._escapeHtml(best.label) : '—'}</strong>${best ? ' · ' + this.formatMoney(best.total) : ''}</span>` +
+                (delta !== null
+                    ? `<span style="font-weight:700;color:${up ? good : bad};">${up ? '▲' : '▼'} ${Math.abs(delta).toFixed(1)}% vs ${prev ? this._escapeHtml(prev.label) : 'mes anterior'}</span>`
+                    : '');
+            this._paintTrendSummaryColors();
+        }
         if (this.charts.trend) {
             this.charts.trend.updateOptions({
                 xaxis: { categories: buckets.map(b => b.label) },
-                series: [
-                    { name: 'Total', type: 'area', data: buckets.map(b => Math.round(b.total)) },
-                    { name: 'Contado', data: buckets.map(b => Math.round(b.contado)) },
-                    { name: 'Crédito', data: buckets.map(b => Math.round(b.credito)) }
-                ]
+                series: [{ name: 'Ventas', data }]
             });
         }
         requestAnimationFrame(() => this._resizeCharts());
@@ -1252,7 +1276,7 @@ const Dashboard = {
         if (!box || !this._trendMonths) return;
         box.innerHTML = `<div class="table-container" style="overflow-x:auto;"><table class="data-table" style="font-size:0.85rem;">
             <thead><tr><th>Mes</th><th style="text-align:right;">Ventas</th><th style="text-align:right;">Entregas</th></tr></thead>
-            <tbody>${this._trendMonths.map(b => `<tr><td>${b.label}</td><td style="text-align:right;">${this.formatMoney(b.total)}</td><td style="text-align:right;">${b.count}</td></tr>`).join('')}</tbody>
+            <tbody>${this._trendMonths.map(b => `<tr><td>${this._escapeHtml(b.label)}</td><td style="text-align:right;">${this.formatMoney(b.total)}</td><td style="text-align:right;">${b.count}</td></tr>`).join('')}</tbody>
         </table></div>`;
     },
 
@@ -1457,7 +1481,7 @@ const Dashboard = {
                 opts.stroke = { colors: [strokeColor] };
             } else if (k === 'acum') {
                 opts.legend = { labels: { colors: labelColor } };
-            } else if (k === 'bar') {
+            } else if (k === 'bar' || k === 'trend') {
                 opts.xaxis = { labels: { style: { colors: labelColor } } };
                 opts.yaxis = { labels: { style: { colors: mutedColor } } };
                 opts.dataLabels = { style: { colors: [labelColor] } };
@@ -1467,6 +1491,7 @@ const Dashboard = {
             }
             c.updateOptions(opts);
         });
+        this._paintTrendSummaryColors();
     },
 
     async initCharts() {
@@ -1519,7 +1544,7 @@ const Dashboard = {
             chart: { background: 'transparent', type: 'bar', fontFamily: 'Inter, sans-serif', toolbar: { show: false }, height: 448, animations: { enabled: true, easing: 'easeout', speed: 750, animateGradually: { enabled: true, delay: 70 } }, events: { dataPointSelection: (e, c, config) => { const idx = config.dataPointIndex; const names = window.Dashboard?._barChartNames || []; if (names[idx]) this.showCarrierDetailModal(names[idx]); } } },
             series: [{ name: 'Ventas', data: [] }],
             xaxis: { categories: [], axisBorder: { show: false }, axisTicks: { show: false }, labels: { style: { fontSize: '14px', fontWeight: 700, fontFamily: 'Inter, sans-serif', colors: labelColor } }, crosshairs: { show: false } },
-            yaxis: { labels: { formatter: v => v >= 1000 ? '$' + (v / 1000).toFixed(1) + 'k' : '$' + Math.round(v), style: { fontSize: '13px', fontFamily: 'Inter, sans-serif', colors: mutedColor } } },
+            yaxis: { labels: { formatter: v => { const n = Number(v) || 0; const abs = Math.abs(n); const s = abs >= 1000 ? (abs / 1000).toFixed(1) + 'k' : Math.round(abs); return (n < 0 ? '-$' : '$') + s; }, style: { fontSize: '13px', fontFamily: 'Inter, sans-serif', colors: mutedColor } } },
             colors: this._chartPalette.slice(0, 10),
             plotOptions: {
                 bar: {
@@ -1641,7 +1666,7 @@ const Dashboard = {
                         dataLabels: { position: 'top', maxItems: 10 }
                     }
                 },
-                xaxis: { categories: [], axisBorder: { show: false }, axisTicks: { show: false }, labels: { formatter: v => v >= 1000 ? '$' + (v / 1000).toFixed(1) + 'k' : '$' + Math.round(v), style: { fontSize: '13px', fontFamily: 'Inter, sans-serif' } } },
+                xaxis: { categories: [], axisBorder: { show: false }, axisTicks: { show: false }, labels: { formatter: v => { const n = Number(v) || 0; const abs = Math.abs(n); const s = abs >= 1000 ? (abs / 1000).toFixed(1) + 'k' : Math.round(abs); return (n < 0 ? '-$' : '$') + s; }, style: { fontSize: '13px', fontFamily: 'Inter, sans-serif' } } },
                 yaxis: { labels: { style: { fontSize: '13px', fontWeight: 700, fontFamily: 'Inter, sans-serif', colors: labelColor } } },
                 colors: this._chartPalette.slice(0, 10),
                 fill: { type: 'solid' },
@@ -1682,7 +1707,7 @@ const Dashboard = {
                         dataLabels: { position: 'top', maxItems: 10 }
                     }
                 },
-                xaxis: { categories: [], axisBorder: { show: false }, axisTicks: { show: false }, labels: { formatter: v => v >= 1000 ? '$' + (v / 1000).toFixed(1) + 'k' : '$' + Math.round(v), style: { fontSize: '13px', fontFamily: 'Inter, sans-serif' } } },
+                xaxis: { categories: [], axisBorder: { show: false }, axisTicks: { show: false }, labels: { formatter: v => { const n = Number(v) || 0; const abs = Math.abs(n); const s = abs >= 1000 ? (abs / 1000).toFixed(1) + 'k' : Math.round(abs); return (n < 0 ? '-$' : '$') + s; }, style: { fontSize: '13px', fontFamily: 'Inter, sans-serif' } } },
                 yaxis: { labels: { style: { fontSize: '13px', fontWeight: 700, fontFamily: 'Inter, sans-serif', colors: labelColor } } },
                 colors: this._chartPalette.slice(0, 10),
                 fill: { type: 'solid' },
@@ -1749,23 +1774,21 @@ const Dashboard = {
         const trendEl = document.getElementById('dash-trend-chart');
         if (trendEl) {
             const trendOptions = {
-                chart: { background: 'transparent', type: 'line', fontFamily: 'Inter, sans-serif', height: 380, toolbar: { show: false }, zoom: { enabled: false }, animations: { enabled: true, speed: 950, dynamicAnimation: { enabled: true, speed: 550 } }, dropShadow: { enabled: true, top: 6, left: 0, blur: 12, color: theme === 'dark' ? '#000000' : '#7c3aed', opacity: theme === 'dark' ? 0.45 : 0.20 } },
+                chart: { background: 'transparent', type: 'bar', fontFamily: 'Inter, sans-serif', height: 380, toolbar: { show: false }, zoom: { enabled: false }, animations: { enabled: true, speed: 950, dynamicAnimation: { enabled: true, speed: 550 } }, dropShadow: { enabled: true, top: 6, left: 0, blur: 12, color: theme === 'dark' ? '#000000' : '#7c3aed', opacity: theme === 'dark' ? 0.45 : 0.20 } },
                 series: [
-                    { name: 'Total', type: 'area', data: [] },
-                    { name: 'Contado', data: [] },
-                    { name: 'Crédito', data: [] }
+                    { name: 'Ventas', data: [] }
                 ],
-                colors: ['#4F46E5', '#22C55E', '#F59E0B'],
-                fill: { type: 'gradient', gradient: { shade: 'dark', type: 'vertical', opacityFrom: 0.52, opacityTo: 0.04, stops: [0, 92] } },
-                stroke: { curve: 'smooth', width: [4, 2.5, 2.5], lineCap: 'round' },
-                markers: { size: 0, strokeWidth: 2, strokeColors: theme === 'dark' ? '#0f172a' : '#ffffff', hover: { size: 6, sizeOffset: 2 } },
-                xaxis: { categories: [], labels: { style: { colors: mutedColor, fontFamily: 'Inter, sans-serif' } } },
-                yaxis: { labels: { formatter: v => '$' + Number(v || 0).toLocaleString('en-US'), style: { colors: labelColor, fontFamily: 'Inter, sans-serif' } } },
+                colors: ['#4F46E5'],
+                plotOptions: { bar: { borderRadius: 10, borderRadiusApplication: 'end', columnWidth: '55%', distributed: false, dataLabels: { position: 'top' } } },
+                dataLabels: { enabled: true, formatter: v => '$' + Number(v || 0).toLocaleString('en-US'), style: { fontSize: '13px', fontWeight: 800, fontFamily: 'Inter, sans-serif', colors: [labelColor] }, offsetY: -22, dropShadow: { enabled: true, top: 1, left: 0, blur: 3, color: '#000000', opacity: 0.30 } },
+                fill: { type: 'solid' },
+                xaxis: { categories: [], axisBorder: { show: false }, axisTicks: { show: false }, labels: { style: { fontSize: '13px', fontWeight: 700, fontFamily: 'Inter, sans-serif', colors: labelColor } } },
+                yaxis: { labels: { formatter: v => { const n = Number(v) || 0; const abs = Math.abs(n); const s = abs >= 1000 ? (abs / 1000).toFixed(1) + 'k' : Math.round(abs); return (n < 0 ? '-$' : '$') + s; }, style: { colors: mutedColor, fontFamily: 'Inter, sans-serif' } } },
                 grid: { borderColor: theme === 'dark' ? '#334155' : '#e2e8f0', strokeDashArray: 6, padding: { left: 10, right: 14 } },
-                legend: { position: 'top', horizontalAlign: 'right', labels: { colors: labelColor }, fontFamily: 'Inter, sans-serif', fontWeight: 600, markers: { size: 7, strokeWidth: 0, offsetX: -2 } },
-                dataLabels: { enabled: false },
-                tooltip: { y: { formatter: v => '$' + Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) } },
-                theme: { mode: theme }
+                legend: { show: false },
+                tooltip: { y: { formatter: v => '$' + Number(v || 0).toLocaleString('en-US') } },
+                theme: { mode: theme },
+                responsive: [{ breakpoint: 768, options: { chart: { height: 300 }, dataLabels: { style: { fontSize: '11px' } } } }]
             };
             this.charts.trend = new ApexCharts(trendEl, trendOptions);
         }
@@ -3004,6 +3027,8 @@ const Dashboard = {
         this.acumSelectedVendors = new Set();
         this.records = [];
         this.prevRecords = [];
+        this._trendRaw = null;
+        this._trendMonths = null;
         window.Dashboard._vendedorChartNames = null;
         window.Dashboard._zonaChartNames = null;
         window.Dashboard.barTotal = 0;

@@ -275,6 +275,9 @@ const FlotaVehicles = {
 
         document.getElementById('vehiculo-form').addEventListener('submit', async (e) => {
             e.preventDefault();
+            const btn = e.target.querySelector('button[type="submit"]');
+            if (btn && btn.disabled) return;
+            if (btn) btn.disabled = true;
             const data = {
                 nombre: document.getElementById('v-nombre').value.trim(),
                 numeroPlaca: document.getElementById('v-placa').value.trim(),
@@ -308,6 +311,7 @@ const FlotaVehicles = {
                 modal.remove();
             } catch (err) {
                 showToast('Error: ' + err.message, 'error');
+                if (btn) btn.disabled = false;
             }
         });
     },
@@ -423,7 +427,9 @@ const FlotaVehicles = {
         document.body.appendChild(modal);
         modal.onclick = e => { if (e.target === modal) modal.remove(); };
 
-        modal.querySelector('#fp-save')?.addEventListener('click', async () => {
+        modal.querySelector('#fp-save')?.addEventListener('click', async (e) => {
+            const btn = e.currentTarget;
+            if (btn.disabled) return;
             const data = {
                 nombre: document.getElementById('fp-nombre').value.trim(),
                 tipo: document.getElementById('fp-tipo').value,
@@ -432,6 +438,7 @@ const FlotaVehicles = {
                 direccion: document.getElementById('fp-direccion').value.trim(),
             };
             if (!data.nombre) { showToast('El nombre es obligatorio', 'error'); return; }
+            btn.disabled = true;
             try {
                 const db = firebase.firestore();
                 if (isEdit) {
@@ -445,6 +452,7 @@ const FlotaVehicles = {
                 modal.remove();
             } catch (err) {
                 showToast('Error al guardar', 'error');
+                btn.disabled = false;
             }
         });
     }

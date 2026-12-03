@@ -351,6 +351,9 @@ const InterlogicExcel = {
                     const excelEpoch = new Date(1899, 11, 30);
                     d = new Date(excelEpoch.getTime() + d * 86400000);
                     d.setHours(12, 0, 0, 0);
+                } else if (typeof d === 'string' && /^\d{4}-\d{2}-\d{2}/.test(d)) {
+                    const parts = d.slice(0, 10).split('-').map(Number);
+                    d = new Date(parts[0], parts[1] - 1, parts[2], 12, 0, 0);
                 } else if (!(d instanceof Date)) {
                     d = new Date(d);
                 }

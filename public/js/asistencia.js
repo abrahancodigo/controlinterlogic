@@ -545,9 +545,9 @@ const Asistencia = {
     async changePeriod(y, m, h) {
         if (this.saveTimer) { clearTimeout(this.saveTimer); this.saveTimer = null; }
         if (this.dirty) {
-            const ok = confirm('Hay cambios sin guardar. ¿Guardar antes de cambiar?');
+            const ok = await showConfirm('Cambios sin guardar', '¿Guardar antes de cambiar?');
             if (ok) { if (!(await this.saveToFirestore())) return; }
-            else if (!confirm('¿Continuar sin guardar?')) return;
+            else if (!(await showConfirm('Cambios sin guardar', '¿Continuar sin guardar?'))) return;
         }
         this.year = y; this.month = m; this.periodHalf = h;
         this.selectedCell = null;
@@ -578,11 +578,11 @@ const Asistencia = {
             this.updateStatus('Empleado agregado');
         });
 
-        document.getElementById('asis-btn-delete')?.addEventListener('click', () => {
+        document.getElementById('asis-btn-delete')?.addEventListener('click', async () => {
             if (!this.selectedCell) { this.updateStatus('Seleccione una fila'); return; }
             const { employeeId } = this.selectedCell;
             const emp = this.employees.find(e => e.id === employeeId);
-            if (!emp || !confirm(`¿Eliminar a "${emp.name}"?`)) return;
+            if (!emp || !(await showConfirm('¿Eliminar empleado?', `¿Eliminar a "${emp.name}"?`))) return;
             this.employees = this.employees.filter(e => e.id !== employeeId);
             delete this.byEmployee[employeeId];
             this.selectedCell = null;
@@ -609,7 +609,7 @@ const Asistencia = {
                 const buffer = await file.arrayBuffer();
                 const imported = await this.importFromExcel(buffer);
                 if (!imported) { this.updateStatus('No se pudo importar'); e.target.value=''; return; }
-                if (!confirm(`Se importarán ${imported.employees.length} filas. ¿Reemplazar datos?`)) { e.target.value=''; return; }
+                if (!(await showConfirm('¿Importar datos?', `Se importarán ${imported.employees.length} filas. ¿Reemplazar datos?`))) { e.target.value=''; return; }
                 this.employees = imported.employees;
                 this.byEmployee = imported.byEmployee;
                 this.markDirty();

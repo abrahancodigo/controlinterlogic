@@ -187,6 +187,7 @@ const Problemas = {
         if (!container) return;
 
         const canCreate = window.permissions?.canCreate;
+        const canEdit = window.permissions?.canEdit;
         const canDelete = window.permissions?.canDelete;
 
         if (this.filteredRecords.length === 0) {
@@ -288,7 +289,7 @@ const Problemas = {
                         </div>
                     </div>
                     <div class="prob-actions">
-                        <button class="prob-btn prob-btn-edit ${!canCreate ? 'btn-disabled' : ''}" data-id="${record.id}" ${!canCreate ? 'disabled' : ''} title="Editar">
+                        <button class="prob-btn prob-btn-edit ${!canEdit ? 'btn-disabled' : ''}" data-id="${record.id}" ${!canEdit ? 'disabled' : ''} title="Editar">
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
                             Editar
                         </button>
@@ -567,11 +568,16 @@ const Problemas = {
     async loadInterlogicRecords() {
         try {
             const db = firebase.firestore();
-            let snapshot = await db.collection('interlogic')
-                .orderBy('createdAt', 'desc')
-                .limit(500)
-                .get();
+            const scope = window.permissions && window.permissions.entregaScope;
+            let query = db.collection('interlogic');
+            if (Array.isArray(scope) && scope.length) query = query.where('entrega', 'in', scope);
+            let snapshot = await query.limit(500).get();
             this.interlogicRecords = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+            this.interlogicRecords.sort((a, b) => {
+                const ta = a.createdAt && a.createdAt.toMillis ? a.createdAt.toMillis() : 0;
+                const tb = b.createdAt && b.createdAt.toMillis ? b.createdAt.toMillis() : 0;
+                return tb - ta;
+            });
             if (this.interlogicRecords.length === 0) showToast('No se encontraron facturas recientes.', 'warning');
         } catch (error) {
             console.error('Error loading interlogic records:', error);
@@ -973,7 +979,7 @@ const Problemas = {
     },
 
     async deleteProblema(id) {
-        if (!confirm('¿Eliminar este problema permanentemente?\nSe borrarán también las imágenes asociadas.')) return;
+        if (!(await showConfirm('¿Eliminar problema?', 'Se eliminará permanentemente y se borrarán también las imágenes asociadas.'))) return;
 
         try {
             const record = this.records.find(r => r.id === id);

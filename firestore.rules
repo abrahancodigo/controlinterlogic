@@ -32,7 +32,7 @@ service cloud.firestore {
     }
     
     function canWrite() {
-      return isAdmin() || isEditor();
+      return isAdmin() || (isEditor() && !isReadOnly());
     }
 
     function profile() {
@@ -126,7 +126,9 @@ service cloud.firestore {
     // Config collection - for system settings (settings is admin-only)
     match /config/{configId} {
       allow read: if isAuthenticated();
-      allow create, update: if isAdmin() || (configId in ['dashboard', 'counters'] && canWrite());
+      allow create, update: if isAdmin()
+        || (configId == 'counters' && canWrite())
+        || (configId == 'dashboard' && canWrite() && privileged('manageMetas', true) == true);
       allow delete: if isAdmin();
     }
     

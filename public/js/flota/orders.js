@@ -151,6 +151,9 @@ const FlotaOrders = {
 
         document.getElementById('orden-form').addEventListener('submit', async (e) => {
             e.preventDefault();
+            const btn = e.target.querySelector('button[type="submit"]');
+            if (btn && btn.disabled) return;
+            if (btn) btn.disabled = true;
             const data = {
                 vehiculoId: document.getElementById('o-vehiculo').value,
                 descripcion: document.getElementById('o-descripcion').value.trim(),
@@ -187,6 +190,7 @@ const FlotaOrders = {
                 modal.remove();
             } catch (err) {
                 showToast('Error: ' + err.message, 'error');
+                if (btn) btn.disabled = false;
             }
         });
     },

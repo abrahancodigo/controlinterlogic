@@ -93,29 +93,60 @@ const InterlogicCRUD = {
     },
 
     async _findClientByName(name) {
-        const target = this._normalizeClientName(name);
+        const raw = String(name || '').trim();
+        const target = this._normalizeClientName(raw);
         if (!target) return null;
-        const findLocal = (list) => (list || []).find(c =>
+        const nameOf = (c) => this._normalizeClientName(c.nombre || c.nombreNorm || '');
+        const findExact = (list) => (list || []).find(c =>
             this._normalizeClientName(c.nombre) === target ||
             this._normalizeClientName(c.nombreNorm) === target
         ) || null;
-        let client = findLocal(window.Clientes?.records);
+        const findLoose = (list) => {
+            const hits = (list || []).filter(c => {
+                const n = nameOf(c);
+                return n && n.includes(target);
+            });
+            if (hits.length === 1) return hits[0];
+            if (hits.length > 1) {
+                const startsWith = hits.filter(c => nameOf(c).startsWith(target));
+                if (startsWith.length === 1) return startsWith[0];
+            }
+            return null;
+        };
+        const search = (list) => findExact(list) || findLoose(list);
+
+        let client = search(window.Clientes?.records);
         if (client) return client;
         if (window.Clientes?.loadRecords) {
             try { await window.Clientes.loadRecords(); } catch (e) { }
-            client = findLocal(window.Clientes?.records);
+            client = search(window.Clientes?.records);
             if (client) return client;
         }
+        client = search(Interlogic._clientSearchCache);
+        if (client) return client;
+        const db = firebase.firestore();
         try {
-            const snap = await firebase.firestore().collection('clientes')
-                .where('nombreNorm', '==', String(name || '').toLowerCase().trim()).limit(1).get();
+            const snap = await db.collection('clientes').where('nombreNorm', '==', raw.toLowerCase().replace(/\s+/g, ' ').trim()).limit(1).get();
+            if (!snap.empty) return { id: snap.docs[0].id, ...snap.docs[0].data() };
+        } catch (e) { }
+        try {
+            const snap = await db.collection('clientes').where('nombre', '==', raw.replace(/\s+/g, ' ').trim()).limit(1).get();
             if (!snap.empty) return { id: snap.docs[0].id, ...snap.docs[0].data() };
         } catch (e) { }
         return null;
     },
 
     async _showClientObservation(divId, name) {
-        this._setClientObservation(divId, await this._findClientByName(name));
+        let client = await this._findClientByName(name);
+        if (!client && window.Clientes?.refreshRecords) {
+            try { await window.Clientes.refreshRecords(); } catch (e) { }
+            Interlogic._clientSearchCache = null;
+            client = await this._findClientByName(name);
+        }
+        if (!client && name) {
+            console.warn('[obs] Cliente no encontrado:', name, '| Clientes en memoria:', window.Clientes?.records?.length || 0);
+        }
+        this._setClientObservation(divId, client);
     },
 
     // Tiempo real estricto solo para el día actual (listener pequeño y barato).
@@ -472,7 +503,7 @@ const InterlogicCRUD = {
                                 </div>
                                 <div class="form-group" id="il-cobrador-group">
                                     <label>Cajas</label>
-                                    <input type="number" id="il-cobrador" value="${sourceRecord ? (sourceRecord.cobrador || '') : (record ? record.cobrador || '' : '')}">
+                                    <input type="number" id="il-cobrador" value="${sanitizeHTML(sourceRecord ? (sourceRecord.cobrador || '') : (record ? record.cobrador || '' : '')).replace(/"/g, '&quot;')}">
                                 </div>
                                 <div class="form-group" id="il-plazo-group">
                                     <label>Plazo Pago (días)</label>
@@ -862,6 +893,11 @@ const InterlogicCRUD = {
                 }
 
                 const venta = Number(document.getElementById('il-venta').value) || 0;
+                if (document.getElementById('il-doc').value === 'NC' && venta <= 0) {
+                    showToast('El monto de la NC debe ser mayor a 0', 'error');
+                    setButtonLoading(saveBtn, false);
+                    return;
+                }
                 const bultos = Number(document.getElementById('il-bultos').value) || 0;
 
                 const costoEnvio = Math.round(bultos * 185) / 100;
@@ -941,14 +977,16 @@ const InterlogicCRUD = {
                     data.createdAt = firebase.firestore.FieldValue.serverTimestamp();
                     data.createdBy = firebase.auth().currentUser?.uid || null;
 
+                    var ncCreateOk = true;
                     var batch = db.batch();
                     batch.set(ncMetaRef, ncData);
                     batch.set(ncRef, data);
                     if (data.ncAfectaSaldo && ncInterlogicIdVal) {
-                        await Interlogic._applyNcDelta(db, ncInterlogicIdVal, toCents(venta), batch);
+                        ncCreateOk = await Interlogic._applyNcDelta(db, ncInterlogicIdVal, toCents(venta), batch);
                     }
                     await batch.commit();
                     showToast(data.ncAfectaSaldo && ncInterlogicIdVal ? '✓ Nota de Crédito creada y saldo actualizado' : '✓ Nota de Crédito creada', 'success');
+                    if (!ncCreateOk) showToast('El saldo del CCF no se pudo actualizar', 'warning');
                 } else if (recordId) {
                     if (isNC) {
                         // EDitar una NC: revertir el efecto anterior y aplicar el nuevo.
@@ -972,11 +1010,12 @@ const InterlogicCRUD = {
                             deltas[ncInterlogicIdVal] = (deltas[ncInterlogicIdVal] || 0) + toCents(venta);
                         }
 
+                        var ncEditOk = true;
                         var ncBatch = db.batch();
                         ncBatch.update(db.collection('interlogic').doc(recordId), data);
                         var deltaKeys = Object.keys(deltas).filter(function(key) { return deltas[key] !== 0; });
                         for (var di = 0; di < deltaKeys.length; di++) {
-                            await Interlogic._applyNcDelta(db, deltaKeys[di], deltas[deltaKeys[di]], ncBatch);
+                            if (!await Interlogic._applyNcDelta(db, deltaKeys[di], deltas[deltaKeys[di]], ncBatch)) ncEditOk = false;
                         }
                         if (data.notasCreditoId) {
                             ncBatch.update(db.collection('notasCredito').doc(data.notasCreditoId), {
@@ -984,11 +1023,12 @@ const InterlogicCRUD = {
                                 motivo: data.observations,
                                 fecha: data.fecha,
                                 afectaSaldo: data.ncAfectaSaldo,
-                                estado: data.anulado === true ? 'anulada' : 'activa'
+                                estado: 'activa'
                             });
                         }
                         await ncBatch.commit();
                         showToast('✓ Nota de Crédito actualizada', 'success');
+                        if (!ncEditOk) showToast('El saldo del CCF no se pudo actualizar', 'warning');
                     } else {
                         // Si el registro editado antes era una NC que afectaba saldo,
                         // revertir ese efecto al convertirlo en otro tipo de documento.
@@ -996,12 +1036,13 @@ const InterlogicCRUD = {
                         var prev = prevDoc.exists ? prevDoc.data() : null;
                         if (prev && prev.doc === 'NC' && prev.ncAfectaSaldo === true && prev.ncInterlogicId) {
                             var revertBatch = db.batch();
-                            await Interlogic._applyNcDelta(db, prev.ncInterlogicId, -toCents(prev.venta), revertBatch);
+                            var ncRevertOk = await Interlogic._applyNcDelta(db, prev.ncInterlogicId, -toCents(prev.venta), revertBatch);
                             revertBatch.update(db.collection('interlogic').doc(recordId), data);
                             if (prev.notasCreditoId) {
                                 revertBatch.update(db.collection('notasCredito').doc(prev.notasCreditoId), { estado: 'anulada' });
                             }
                             await revertBatch.commit();
+                            if (!ncRevertOk) showToast('El saldo del CCF no se pudo actualizar', 'warning');
                         } else {
                             await db.collection('interlogic').doc(recordId).update(data);
                         }
@@ -1103,10 +1144,11 @@ const InterlogicCRUD = {
             const db = firebase.firestore();
             if (record && record.doc === 'NC' && record.ncAfectaSaldo === true && record.ncInterlogicId) {
                 const batch = db.batch();
-                await this._applyNcDelta(db, record.ncInterlogicId, -toCents(record.venta), batch);
+                const ncDelOk = await this._applyNcDelta(db, record.ncInterlogicId, -toCents(record.venta), batch);
                 batch.delete(db.collection('interlogic').doc(recordId));
                 if (record.notasCreditoId) batch.delete(db.collection('notasCredito').doc(record.notasCreditoId));
                 await batch.commit();
+                if (!ncDelOk) showToast('El saldo del CCF no se pudo actualizar', 'warning');
             } else {
                 if (record && record.notasCreditoId) {
                     db.collection('notasCredito').doc(record.notasCreditoId).delete().catch(() => {});
@@ -1379,10 +1421,12 @@ const InterlogicCRUD = {
                     }
                 });
                 const ccfIds = Object.keys(deltas).filter(id => deltas[id] !== 0);
+                let ncOk = true;
                 for (let i = 0; i < ccfIds.length; i++) {
-                    await this._applyNcDelta(db, ccfIds[i], deltas[ccfIds[i]], ncBatch);
+                    if (!await this._applyNcDelta(db, ccfIds[i], deltas[ccfIds[i]], ncBatch)) ncOk = false;
                 }
                 await ncBatch.commit();
+                if (!ncOk) showToast('El saldo del CCF no se pudo actualizar', 'warning');
             }
 
             await this._commitInChunks(ids, (batch, ref) => batch.update(ref, update));
@@ -1415,7 +1459,7 @@ const InterlogicCRUD = {
 
         try {
             const ids = [...this.selectedRecords];
-            const ncRecords = this.records.filter(r => this.selectedRecords.has(r.id) && r.doc === 'NC');
+            const ncRecords = this.records.filter(r => this.selectedRecords.has(r.id) && r.doc === 'NC' && r.anulado !== true);
             if (ncRecords.length) {
                 const db = firebase.firestore();
                 const ncBatch = db.batch();
@@ -1428,10 +1472,12 @@ const InterlogicCRUD = {
                     if (rec.notasCreditoId) ncBatch.delete(db.collection('notasCredito').doc(rec.notasCreditoId));
                 }
                 const ccfIds = Object.keys(deltas).filter(id => deltas[id] !== 0);
+                let ncOk = true;
                 for (let i = 0; i < ccfIds.length; i++) {
-                    await this._applyNcDelta(db, ccfIds[i], deltas[ccfIds[i]], ncBatch);
+                    if (!await this._applyNcDelta(db, ccfIds[i], deltas[ccfIds[i]], ncBatch)) ncOk = false;
                 }
                 await ncBatch.commit();
+                if (!ncOk) showToast('El saldo del CCF no se pudo actualizar', 'warning');
             }
             await this._commitInChunks(ids, (batch, ref) => batch.delete(ref));
 
@@ -2036,6 +2082,12 @@ const InterlogicCRUD = {
 
             try {
                 var isNC = data.doc === 'NC';
+                if (isNC && data.venta <= 0) {
+                    showToast('El monto de la NC debe ser mayor a 0', 'error');
+                    btn.disabled = false;
+                    btn.textContent = isEdit ? 'Guardar Cambios' : 'Crear Registro';
+                    return;
+                }
 
                 if (isNC && !isEdit) {
                     var ncAfectaVal = document.getElementById('mf-nc-afectaSaldo') ? document.getElementById('mf-nc-afectaSaldo').value : 'no';
@@ -2068,14 +2120,16 @@ const InterlogicCRUD = {
                     data.createdAt = firebase.firestore.FieldValue.serverTimestamp();
                     data.createdBy = firebase.auth().currentUser?.uid || null;
 
+                    var mfNcCreateOk = true;
                     var batch = mdb.batch();
                     batch.set(ncMetaRef, ncData);
                     batch.set(ncRef, data);
                     if (data.ncAfectaSaldo && ncInterlogicIdVal) {
-                        await self._applyNcDelta(mdb, ncInterlogicIdVal, toCents(data.venta), batch);
+                        mfNcCreateOk = await self._applyNcDelta(mdb, ncInterlogicIdVal, toCents(data.venta), batch);
                     }
                     await batch.commit();
                     showToast(data.ncAfectaSaldo && ncInterlogicIdVal ? 'Nota de Credito creada y saldo actualizado' : 'Nota de Credito creada', 'success');
+                    if (!mfNcCreateOk) showToast('El saldo del CCF no se pudo actualizar', 'warning');
                 } else if (isEdit) {
                     if (isNC) {
                         var mdbEdit = firebase.firestore();
@@ -2099,11 +2153,12 @@ const InterlogicCRUD = {
                             deltas[ncInterlogicIdVal] = (deltas[ncInterlogicIdVal] || 0) + toCents(data.venta);
                         }
 
+                        var mfNcEditOk = true;
                         var ncBatch = mdbEdit.batch();
                         ncBatch.update(mdbEdit.collection('interlogic').doc(id), data);
                         var deltaKeys = Object.keys(deltas).filter(function(key) { return deltas[key] !== 0; });
                         for (var di = 0; di < deltaKeys.length; di++) {
-                            await self._applyNcDelta(mdbEdit, deltaKeys[di], deltas[deltaKeys[di]], ncBatch);
+                            if (!await self._applyNcDelta(mdbEdit, deltaKeys[di], deltas[deltaKeys[di]], ncBatch)) mfNcEditOk = false;
                         }
                         if (data.notasCreditoId) {
                             ncBatch.update(mdbEdit.collection('notasCredito').doc(data.notasCreditoId), {
@@ -2111,23 +2166,25 @@ const InterlogicCRUD = {
                                 motivo: data.observations,
                                 fecha: data.fecha,
                                 afectaSaldo: data.ncAfectaSaldo,
-                                estado: data.anulado === true ? 'anulada' : 'activa'
+                                estado: 'activa'
                             });
                         }
                         await ncBatch.commit();
                         showToast('Nota de Credito actualizada', 'success');
+                        if (!mfNcEditOk) showToast('El saldo del CCF no se pudo actualizar', 'warning');
                     } else {
                         var mdbPrev = firebase.firestore();
                         var prevDoc = await mdbPrev.collection('interlogic').doc(id).get();
                         var prev = prevDoc.exists ? prevDoc.data() : null;
                         if (prev && prev.doc === 'NC' && prev.ncAfectaSaldo === true && prev.ncInterlogicId) {
                             var revertBatch = mdbPrev.batch();
-                            await self._applyNcDelta(mdbPrev, prev.ncInterlogicId, -toCents(prev.venta), revertBatch);
+                            var mfNcRevertOk = await self._applyNcDelta(mdbPrev, prev.ncInterlogicId, -toCents(prev.venta), revertBatch);
                             revertBatch.update(mdbPrev.collection('interlogic').doc(id), data);
                             if (prev.notasCreditoId) {
                                 revertBatch.update(mdbPrev.collection('notasCredito').doc(prev.notasCreditoId), { estado: 'anulada' });
                             }
                             await revertBatch.commit();
+                            if (!mfNcRevertOk) showToast('El saldo del CCF no se pudo actualizar', 'warning');
                         } else {
                             await mdbPrev.collection('interlogic').doc(id).update(data);
                         }

@@ -100,7 +100,8 @@ const InterlogicFilters = {
     },
     _excelAttachGlobalHandlers(field) {
         const self = this;
-        setTimeout(() => {
+        clearTimeout(this._excelOutsideTimer);
+        this._excelOutsideTimer = setTimeout(() => {
             self._excelOutsideHandler = function(e) {
                 const f = self._excelOpenField;
                 if (!f) return;
@@ -125,6 +126,10 @@ const InterlogicFilters = {
         document.addEventListener('keydown', self._excelEscHandler);
     },
     _excelDetachGlobalHandlers() {
+        if (this._excelOutsideTimer) {
+            clearTimeout(this._excelOutsideTimer);
+            this._excelOutsideTimer = null;
+        }
         if (this._excelOutsideHandler) {
             document.removeEventListener('click', this._excelOutsideHandler);
             this._excelOutsideHandler = null;
@@ -573,7 +578,7 @@ const InterlogicFilters = {
             const keyAttr = String(key).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
             const safeId = `chk-${field}-${idx}`;
             const fecha = r.fecha ? formatDateShort(r.fecha.toDate ? r.fecha.toDate() : r.fecha) : '—';
-            const venta = Number(r.venta) || 0;
+            const venta = signedAmount(r, 'venta');
             total += venta;
             const lc = (String(r.cliente || '') + ' ' + (r.guia || '') + ' ' + fecha + ' ' + formatCurrency(venta)).toLowerCase().replace(/"/g, '&quot;');
             return `
@@ -584,7 +589,7 @@ const InterlogicFilters = {
                 <span style="font-size:0.75rem;font-weight:700;color:#047857;white-space:nowrap;">${formatCurrency(venta)}</span>
             </div>
         `}).join('');
-        return html + `<div style="display:flex;justify-content:flex-end;padding:8px 4px 2px;border-top:1px solid #e5e7eb;margin-top:6px;font-size:0.8rem;font-weight:700;color:#0f172a;">Suma visible: ${formatCurrency(rows.reduce((s, r) => s + (Number(r.venta) || 0), 0))}</div>`;
+        return html + `<div style="display:flex;justify-content:flex-end;padding:8px 4px 2px;border-top:1px solid #e5e7eb;margin-top:6px;font-size:0.8rem;font-weight:700;color:#0f172a;">Suma visible: ${formatCurrency(rows.reduce((s, r) => s + signedAmount(r, 'venta'), 0))}</div>`;
     },
     toggleAllFilterValues(field, checked) {
         const list = document.getElementById(`filter-options-${field}`);

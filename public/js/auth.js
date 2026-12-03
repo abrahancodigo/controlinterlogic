@@ -131,12 +131,6 @@ const Auth = {
         submitBtn.disabled = true;
 
         try {
-            if (username.includes('@')) {
-                await firebase.auth().signInWithEmailAndPassword(username, password);
-                persistRemember();
-                return;
-            }
-
             const authenticate = firebase.functions().httpsCallable('authenticateUsername');
             const result = await authenticate({ username, password });
             await firebase.auth().signInWithCustomToken(result.data.customToken);

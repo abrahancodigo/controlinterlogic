@@ -53,8 +53,8 @@ const Entregas = {
                     </div>
                     <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
                         <button type="button" class="btn btn-secondary" data-entregas-action="columnas">🗂 Columnas</button>
-                        <button type="button" class="btn btn-secondary" data-entregas-action="exportar-excel">📥 Excel</button>
-                        <button type="button" class="btn btn-secondary" data-entregas-action="exportar-pdf">📄 PDF</button>
+                        <button type="button" class="btn btn-secondary" data-entregas-action="exportar-excel" ${window.permissions?.exportData === false ? 'style="display:none;"' : ''}>📥 Excel</button>
+                        <button type="button" class="btn btn-secondary" data-entregas-action="exportar-pdf" ${window.permissions?.exportData === false ? 'style="display:none;"' : ''}>📄 PDF</button>
                     </div>
                 </div>
                 <div class="card-body" style="${this.isMobile ? 'padding:0;' : ''}">
@@ -568,6 +568,7 @@ const Entregas = {
     },
 
     async _exportExcel() {
+        if (window.permissions?.exportData === false) { showToast('No tienes permiso para exportar', 'error'); return; }
         const rows = this._sortedFiltered();
         if (!rows.length) { showToast('No hay datos para exportar', 'info'); return; }
         try { await ensureLib('xlsx'); } catch (e) { showToast('Excel no disponible (sin conexión al CDN)', 'error'); return; }
@@ -599,6 +600,7 @@ const Entregas = {
     },
 
     async _exportPdf() {
+        if (window.permissions?.exportData === false) { showToast('No tienes permiso para exportar', 'error'); return; }
         const rows = this._sortedFiltered();
         if (!rows.length) { showToast('No hay datos para exportar', 'info'); return; }
         try { await ensureLib('html2pdf'); } catch (e) { showToast('PDF no disponible (sin conexión al CDN)', 'error'); return; }

@@ -46,7 +46,7 @@ function safeEqual(left, right) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-const ALLOWED_MODULES = ['dashboard', 'interlogic', 'entregas', 'tarimas', 'ivette', 'problemas', 'clientes', 'flota', 'deliveries', 'kpi', 'asistencia', 'settings', 'users'];
+const ALLOWED_MODULES = ['dashboard', 'interlogic', 'entregas', 'tarimas', 'ivette', 'problemas', 'clientes', 'compras', 'flota', 'deliveries', 'kpi', 'asistencia', 'settings', 'users'];
 const ALLOWED_ENTREGAS = ['DALSE', 'INTERLOGISTIC', 'XPRESS', 'INCEDE'];
 
 function sanitizePrivileges(input) {
@@ -103,26 +103,62 @@ async function checkRateLimit(username, ip) {
   return ref;
 }
 
+function isValidIdentifier(identifier) {
+  if (identifier.includes('@')) return /^[^\s@]{1,64}@[^\s@]{1,255}$/.test(identifier);
+  return /^[a-z0-9._-]{1,64}$/.test(identifier);
+}
+
+async function findRegistryByIdentifier(identifier) {
+  if (!identifier.includes('@')) {
+    const ref = db.collection('user_registry').doc(identifier);
+    const snapshot = await ref.get();
+    if (!snapshot.exists) return null;
+    const data = snapshot.data();
+    return { ref, data, username: String(data.username || identifier) };
+  }
+  const byEmail = await db.collection('user_registry').where('internalEmail', '==', identifier).limit(1).get();
+  if (!byEmail.empty) {
+    const doc = byEmail.docs[0];
+    const data = doc.data();
+    return { ref: doc.ref, data, username: String(data.username || identifier.split('@')[0]) };
+  }
+  if (identifier.endsWith('@dalse.local')) {
+    const local = identifier.slice(0, -'@dalse.local'.length);
+    const ref = db.collection('user_registry').doc(local);
+    const snapshot = await ref.get();
+    if (snapshot.exists) {
+      const data = snapshot.data();
+      return { ref, data, username: String(data.username || local) };
+    }
+  }
+  const profile = await db.collection('users').where('email', '==', identifier).limit(1).get();
+  const profileUid = profile.empty ? null : profile.docs[0].data().uid;
+  if (!profileUid) return null;
+  const byUid = await db.collection('user_registry').where('uid', '==', profileUid).limit(1).get();
+  if (byUid.empty) return null;
+  const doc = byUid.docs[0];
+  const data = doc.data();
+  return { ref: doc.ref, data, username: String(data.username || doc.id) };
+}
+
 exports.authenticateUsername = onCall({ maxInstances: 20 }, async request => {
-  const username = String(request.data?.username || '').trim().toLowerCase();
+  const identifier = String(request.data?.username || '').trim().toLowerCase();
   const password = String(request.data?.password || '');
 
-  if (!/^[a-z0-9._-]{1,64}$/.test(username) || !password || password.length > 256) {
+  if (!isValidIdentifier(identifier) || !password || password.length > 256) {
     throw new HttpsError('unauthenticated', 'Usuario o contraseña incorrectos.');
   }
 
-  const attemptRef = await checkRateLimit(username, request.rawRequest?.ip);
+  const attemptRef = await checkRateLimit(identifier, request.rawRequest?.ip);
 
-  const registryRef = db.collection('user_registry').doc(username);
-  const registrySnapshot = await registryRef.get();
-  if (!registrySnapshot.exists) {
+  const found = await findRegistryByIdentifier(identifier);
+  if (!found || found.data.active === false) {
     throw new HttpsError('unauthenticated', 'Usuario o contraseña incorrectos.');
   }
 
-  const registry = registrySnapshot.data();
-  if (registry.active === false) {
-    throw new HttpsError('unauthenticated', 'Usuario o contraseña incorrectos.');
-  }
+  const registryRef = found.ref;
+  const registry = found.data;
+  const username = found.username;
 
   const passwordHash = hash(password);
   const storedHash = String(registry.passwordHash || '');
@@ -210,7 +246,8 @@ exports.authenticateUsername = onCall({ maxInstances: 20 }, async request => {
   try {
     customToken = await auth.createCustomToken(authUser.uid);
   } catch (tokenError) {
-    throw new HttpsError('internal', 'No se pudo generar la sesión. Verifica que Auth esté habilitado en Firebase. Detalle: ' + (tokenError.message || tokenError.code));
+    console.error('[authenticateUsername] No se pudo generar el token:', tokenError.code || tokenError.message);
+    throw new HttpsError('internal', 'No se pudo iniciar la sesión. Intenta de nuevo.');
   }
 
   return { customToken };
@@ -238,11 +275,20 @@ exports.deleteManagedUser = onCall({ maxInstances: 10 }, async request => {
     throw new HttpsError('invalid-argument', 'No puedes eliminar tu propia cuenta.');
   }
 
+  const batch = db.batch();
+  batch.delete(db.collection('users').doc(targetUid));
+  const registries = await db.collection('user_registry').where('uid', '==', targetUid).get();
+  registries.docs.forEach(doc => batch.delete(doc.ref));
+  const username = String(request.data?.username || '').trim().toLowerCase();
+  if (registries.size === 0 && username) batch.delete(db.collection('user_registry').doc(username));
+  await batch.commit();
+
   try {
     await auth.deleteUser(targetUid);
   } catch (deleteError) {
     if (deleteError.code !== 'auth/user-not-found') {
-      throw new HttpsError('internal', 'No se pudo eliminar la cuenta: ' + (deleteError.message || deleteError.code));
+      console.error('[deleteManagedUser] No se pudo eliminar la cuenta de Auth:', deleteError.code || deleteError.message);
+      throw new HttpsError('internal', 'No se pudo eliminar la cuenta del usuario.');
     }
   }
 
@@ -306,7 +352,8 @@ exports.createManagedUser = onCall({ maxInstances: 10 }, async request => {
     if (createError.code === 'auth/email-already-exists') {
       throw new HttpsError('already-exists', 'Ese nombre de usuario ya existe.');
     }
-    throw new HttpsError('internal', 'No se pudo crear la cuenta: ' + (createError.message || createError.code));
+    console.error('[createManagedUser] No se pudo crear la cuenta:', createError.code || createError.message);
+    throw new HttpsError('internal', 'No se pudo crear la cuenta del usuario.');
   }
 
   await registryRef.set({

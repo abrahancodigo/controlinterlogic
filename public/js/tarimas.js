@@ -655,7 +655,7 @@ const Tarimas = {
         if (!record) return;
 
         const tipo = record.tipo === 'ingreso' ? 'entrada' : 'salida';
-        if (!confirm(`¿Eliminar esta ${tipo} de ${record.cantidad} tarimas?\nEl total se recalculará automáticamente.`)) return;
+        if (!(await showConfirm('¿Eliminar movimiento?', `¿Eliminar esta ${tipo} de ${record.cantidad} tarimas? El total se recalculará automáticamente.`))) return;
 
         try {
             const db = firebase.firestore();

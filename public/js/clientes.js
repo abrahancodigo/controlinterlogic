@@ -46,7 +46,7 @@ const Clientes = {
                     <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
                         <button class="btn btn-primary" onclick="Clientes.showForm()">➕ Nuevo Cliente</button>
                         <button class="btn btn-secondary" onclick="Clientes.showImportExcel()">📤 Importar Excel</button>
-                        <button class="btn btn-secondary" onclick="Clientes.exportToExcel()">📥 Exportar Excel</button>
+                        ${window.permissions?.exportData === false ? '' : '<button class="btn btn-secondary" onclick="Clientes.exportToExcel()">📥 Exportar Excel</button>'}
                     </div>
                 </div>
 
@@ -174,7 +174,7 @@ const Clientes = {
           this.applyFilters();
 
           // Migración en background: sincronizar departamento/zona en Firestore
-          if (!this._deptMigrationDone) {
+          if (!this._deptMigrationDone && window.permissions?.canEdit) {
             this._deptMigrationDone = true;
             const toFix = this.records.filter(r => {
               const d = r.departamento || '';
@@ -188,7 +188,7 @@ const Clientes = {
                   const val = r.departamento || r.zona || '';
                   chunk.update(db.collection('clientes').doc(r.id), { departamento: val, zona: val });
                 });
-                await chunk.commit().catch(() => {});
+                await chunk.commit().catch(e => { console.warn('No se pudo sincronizar departamento/zona', e); });
               }
             }
           }
@@ -577,6 +577,7 @@ const Clientes = {
 
     // Export to Excel
     async exportToExcel() {
+        if (window.permissions?.exportData === false) { showToast('No tienes permiso para exportar', 'error'); return; }
         try { await ensureLib('xlsx'); } catch (e) { showToast('Excel no disponible', 'error'); return; }
         if (this.filteredRecords.length === 0) {
             showToast('No hay datos para exportar', 'error');
@@ -861,8 +862,8 @@ const Clientes = {
                 <div class="m-stat-chip"><div class="m-stat-chip-label">Con Dirección</div><div class="m-stat-chip-value" id="mc-addr">0</div></div>
             </div>
             <div class="m-actions-bar">
-                <button class="btn btn-primary" id="mc-btn-add" style="border-radius:20px;">➕ Nuevo</button>
-                <button class="btn" id="mc-btn-export" style="border-radius:20px;">📥 Excel</button>
+                ${window.permissions?.canCreate ? '<button class="btn btn-primary" id="mc-btn-add" style="border-radius:20px;">➕ Nuevo</button>' : ''}
+                ${window.permissions?.exportData === false ? '' : '<button class="btn" id="mc-btn-export" style="border-radius:20px;">📥 Excel</button>'}
             </div>
             <div class="m-data-list" id="mc-data-list">
                 <div style="text-align:center;padding:40px;color:#8e8e93;">Cargando...</div>
@@ -875,8 +876,10 @@ const Clientes = {
             this.searchQuery = e.target.value;
             this.applyFilters();
         });
-        document.getElementById('mc-btn-add').addEventListener('click', () => this.showMobileForm());
-        document.getElementById('mc-btn-export').addEventListener('click', () => this.mobileExportExcel());
+        const mcAddBtn = document.getElementById('mc-btn-add');
+        if (mcAddBtn) mcAddBtn.addEventListener('click', () => this.showMobileForm());
+        const mcExportBtn = document.getElementById('mc-btn-export');
+        if (mcExportBtn) mcExportBtn.addEventListener('click', () => this.mobileExportExcel());
 
         const dataList = document.getElementById('mc-data-list');
         if (dataList && !this._mobileListListener) {
@@ -958,6 +961,14 @@ const Clientes = {
     },
 
     showMobileForm(id) {
+        if (id && !window.permissions?.canEdit) {
+            showToast('No tienes permisos para editar', 'error');
+            return;
+        }
+        if (!id && !window.permissions?.canCreate) {
+            showToast('No tienes permisos para crear', 'error');
+            return;
+        }
         var c = id ? (this.filteredRecords.find(function(x){return x.id===id;}) || this.records.find(function(x){return x.id===id;})) : null;
         var isEdit = !!c;
         var esc = function(v) { return sanitizeHTML(v); };
@@ -1003,6 +1014,7 @@ const Clientes = {
     },
 
     async mobileExportExcel() {
+        if (window.permissions?.exportData === false) { showToast('No tienes permiso para exportar', 'error'); return; }
         try { await ensureLib('xlsx'); } catch (e) { showToast('Excel no disponible','error'); return; }
         if (!this.filteredRecords.length) { showToast('No hay datos','warning'); return; }
         var data = this.filteredRecords.map(function(c){return {Nombre:c.nombre||'',Teléfono:c.telefono||'',Empresa:c.empresa||'',Dirección:c.direccion||'',Depto:c.departamento||c.zona||'',Municipio:c.municipio||'',Vendedor:c.vendedor||'',CondPago:c.condicionPago||''};});

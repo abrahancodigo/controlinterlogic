@@ -681,9 +681,9 @@
     background: rgba(124,58,237,0.05) !important;
     border-radius: 12px;
   }
-  /* Charts un poco más bajos aún: 240px deja ver más contenido por pantalla */
-  .dash-chart-body { height: 250px !important; min-height: 250px !important; }
-  #dash-acum-chart { height: 250px !important; min-height: 250px !important; }
+  /* Charts un poco más bajos aún: 300px deja ver más contenido por pantalla */
+  .dash-chart-body { height: 300px !important; min-height: 300px !important; }
+  #dash-acum-chart { height: 300px !important; min-height: 300px !important; }
 }
 
 @media (max-width: 768px) {

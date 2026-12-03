@@ -38,7 +38,7 @@ const Ivette = {
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
                         Registrar movimiento
                     </button>
-                    <button id="btn-ivette-export" class="btn btn-secondary btn-lg">📥 Excel</button>
+                    ${window.permissions?.exportData === false ? '' : '<button id="btn-ivette-export" class="btn btn-secondary btn-lg">📥 Excel</button>'}
                 `
             })}
 
@@ -149,7 +149,8 @@ const Ivette = {
         document.getElementById('btn-ivette-nuevo').addEventListener('click', () => {
             if (canCreate) this.showForm('ingreso');
         });
-        document.getElementById('btn-ivette-export').addEventListener('click', () => this.exportExcel());
+        const ivetteExportBtn = document.getElementById('btn-ivette-export');
+        if (ivetteExportBtn) ivetteExportBtn.addEventListener('click', () => this.exportExcel());
         document.getElementById('btn-ivette-toggle-inv').addEventListener('click', () => this.toggleInventario());
 
         const invSearch = document.getElementById('ivette-inv-search');
@@ -1302,7 +1303,7 @@ const Ivette = {
         const tipo = record.tipo === 'ingreso' ? 'entrada' : 'salida';
         const corr = record.correlativo != null ? ` #${record.correlativo}` : '';
         const prods = this._getItems(record).map(it => it.producto).join(', ');
-        if (!confirm(`¿Eliminar esta ${tipo}${corr} (${prods})?\nEl inventario se recalculará automáticamente.`)) return;
+        if (!(await showConfirm('¿Eliminar movimiento?', `¿Eliminar esta ${tipo}${corr} (${prods})? El inventario se recalculará automáticamente.`))) return;
 
         try {
             await firebase.firestore().collection('ivette_movimientos').doc(id).delete();
@@ -1315,6 +1316,7 @@ const Ivette = {
     },
 
     async exportExcel() {
+        if (window.permissions?.exportData === false) { showToast('No tienes permiso para exportar', 'error'); return; }
         const stats = this._productStats(this._truncated);
         if (!this.records.length) { showToast('No hay datos para exportar', 'info'); return; }
         try { await ensureLib('xlsx'); } catch (e) { showToast('Excel no disponible (sin conexión al CDN)', 'error'); return; }

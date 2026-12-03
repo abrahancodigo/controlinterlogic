@@ -95,6 +95,18 @@ function syntaxCheck(files) {
   }
 }
 
+function syntaxCheckFunctions() {
+  const f = path.join(ROOT, 'functions', 'index.js');
+  if (!fs.existsSync(f)) return;
+  try {
+    execFileSync(process.execPath, ['--check', f], { stdio: 'pipe', windowsHide: true });
+  } catch (e) {
+    const stderr = (e.stderr || '').toString();
+    const firstLine = stderr.split('\n').find(Boolean) || e.message;
+    errors.push('Sintaxis  functions/index.js -> ' + firstLine.trim());
+  }
+}
+
 // 2) Globales duplicados entre archivos
 const RE_FN = /(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/y;
 const RE_LEX = /(?:const|let|class)\s+([A-Za-z_$][\w$]*)/y;
@@ -438,6 +450,7 @@ function bumpCheck() {
 // --- ejecucion ---
 const jsFiles = listJs(JS_DIR);
 syntaxCheck(jsFiles);
+syntaxCheckFunctions();
 dupGlobals(jsFiles);
 assetCheck();
 moduleCheck(jsFiles);
