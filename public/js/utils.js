@@ -2,6 +2,46 @@
 // Utility Functions
 // ===================================
 
+function normalizeClientName(value) {
+    return String(value || '')
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase().replace(/[^a-z0-9\s]+/g, ' ')
+        .replace(/\s+/g, ' ').trim();
+}
+
+function clientNameMatchScore(targetName, candidateName) {
+    const targetNorm = normalizeClientName(targetName);
+    const candidateNorm = normalizeClientName(candidateName);
+    if (!targetNorm || !candidateNorm) return 0;
+    if (targetNorm === candidateNorm) return 1000;
+    const target = targetNorm.split(' ');
+    const candidate = candidateNorm.split(' ');
+    const small = target.length <= candidate.length ? target : candidate;
+    const big = target.length <= candidate.length ? candidate : target;
+    let prefix = 0;
+    while (prefix < small.length && small[prefix] === big[prefix]) prefix++;
+    if (prefix === small.length) return small.length;
+    const contained = small.every(token => big.includes(token));
+    if (contained) return small.length;
+    let shared = 0;
+    target.forEach(token => { if (candidate.includes(token)) shared++; });
+    return shared >= 2 ? shared : 0;
+}
+
+function pickBestClientByName(targetName, list, nameOf) {
+    const getName = typeof nameOf === 'function' ? nameOf : (client => client && (client.nombre || client.nombreNorm));
+    let best = null;
+    let bestScore = 0;
+    let tied = false;
+    (list || []).forEach(item => {
+        const score = clientNameMatchScore(targetName, getName(item));
+        if (score > bestScore) { best = item; bestScore = score; tied = false; }
+        else if (score === bestScore && score > 0) { tied = true; }
+    });
+    if (!best || tied) return null;
+    return bestScore >= 1 ? best : null;
+}
+
 function _parseDateValue(value) {
     if (value instanceof Date) return value;
     if (value && typeof value.toDate === 'function') return value.toDate();

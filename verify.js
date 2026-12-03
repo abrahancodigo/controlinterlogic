@@ -29,6 +29,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
 const { execFileSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname);
@@ -447,6 +448,91 @@ function bumpCheck() {
   }
 }
 
+// 6) Observaciones de entrega del cliente (no romper)
+function clientObservationGuard() {
+  let crud;
+  let clientes;
+  let utils;
+  try {
+    crud = fs.readFileSync(path.join(JS_DIR, 'interlogic', 'crud.js'), 'utf8');
+    clientes = fs.readFileSync(path.join(JS_DIR, 'clientes.js'), 'utf8');
+    utils = fs.readFileSync(path.join(JS_DIR, 'utils.js'), 'utf8');
+  } catch {
+    errors.push('Observaciones  no se pudieron leer crud.js, clientes.js o utils.js.');
+    return;
+  }
+
+  const mustInclude = (src, needle, label) => {
+    if (!src.includes(needle)) errors.push('Observaciones  falta ' + label + ' (' + needle + ').');
+  };
+  mustInclude(crud, 'id="il-cliente-observacion"', 'el bloque de escritorio #il-cliente-observacion');
+  mustInclude(crud, 'id="mf-cliente-observacion"', 'el bloque movil #mf-cliente-observacion');
+  mustInclude(crud, "_showClientObservation('il-cliente-observacion'", 'la llamada de escritorio a _showClientObservation');
+  mustInclude(crud, "_showClientObservation('mf-cliente-observacion'", 'la llamada movil a _showClientObservation');
+  mustInclude(crud, 'Clientes.findByName', 'el uso de Clientes.findByName en Interlogic');
+  mustInclude(crud, 'Clientes.findById', 'el uso de Clientes.findById en Interlogic');
+  mustInclude(crud, 'data.clienteId', 'el guardado de clienteId en Interlogic');
+  mustInclude(clientes, 'findByName(name)', 'Clientes.findByName');
+  mustInclude(clientes, 'findById(id)', 'Clientes.findById');
+  mustInclude(clientes, 'observacionEntrega', 'el campo observacionEntrega en Clientes');
+  mustInclude(utils, 'function pickBestClientByName', 'pickBestClientByName en utils.js');
+
+  let ctx;
+  try {
+    ctx = vm.createContext({
+      window: { addEventListener: () => {}, _libPromises: {}, CDN_LIBS: {}, innerWidth: 1200 },
+      document: {
+        createElement: () => ({}),
+        head: { appendChild: () => {} },
+        body: {},
+        getElementById: () => null,
+        querySelectorAll: () => [],
+        addEventListener: () => {},
+        removeEventListener: () => {}
+      },
+      history: { state: null, pushState: () => {}, back: () => {} },
+      MutationObserver: function MutationObserverStub() {
+        this.observe = () => {};
+        this.disconnect = () => {};
+      },
+      console,
+      setTimeout,
+      clearTimeout
+    });
+    vm.runInContext(utils, ctx);
+  } catch (e) {
+    errors.push('Observaciones  no se pudo cargar utils.js para el test de matching: ' + (e.message || e));
+    return;
+  }
+  if (typeof ctx.pickBestClientByName !== 'function') {
+    errors.push('Observaciones  pickBestClientByName no quedo como funcion global.');
+    return;
+  }
+
+  const fixtures = [
+    { id: 'f1', nombre: 'Ferreteria La Union' },
+    { id: 'f2', nombre: 'Maria' },
+    { id: 'f3', nombre: 'Maria Jose' }
+  ];
+  const cases = [
+    ['Ferreteria La Union', 'f1'],
+    ['FERRETERIA LA UNION', 'f1'],
+    ['Ferreteria La Union, San Salvador', 'f1'],
+    ['Ferreteria La Union S.A. de C.V.', 'f1'],
+    ['Maria Jose X', 'f3'],
+    ['Maria Jose', 'f3'],
+    ['Maria', 'f2'],
+    ['Cliente Que No Existe', null]
+  ];
+  for (const [input, expected] of cases) {
+    const picked = ctx.pickBestClientByName(input, fixtures, c => c.nombre);
+    const id = picked ? picked.id : null;
+    if (id !== expected) {
+      errors.push('Observaciones  match de cliente incorrecto: "' + input + '" -> ' + (id || 'null') + ' (esperado ' + (expected || 'null') + ').');
+    }
+  }
+}
+
 // --- ejecucion ---
 const jsFiles = listJs(JS_DIR);
 syntaxCheck(jsFiles);
@@ -454,6 +540,7 @@ syntaxCheckFunctions();
 dupGlobals(jsFiles);
 assetCheck();
 moduleCheck(jsFiles);
+clientObservationGuard();
 bumpCheck();
 
 console.log('\nverify.js  revision de ' + jsFiles.length + ' archivos JS en public/js/\n');

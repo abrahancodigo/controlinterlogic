@@ -42,9 +42,7 @@ const InterlogicCRUD = {
     },
 
     _normalizeClientName(value) {
-        return String(value || '')
-            .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-            .toLowerCase().replace(/\s+/g, ' ').trim();
+        return normalizeClientName(value);
     },
 
     async _fetchCCFRecords(clienteLower) {
@@ -92,38 +90,27 @@ const InterlogicCRUD = {
         }
     },
 
-    async _findClientByName(name) {
+    async _findClientByName(name, clienteId) {
         const raw = String(name || '').trim();
+        if (clienteId && window.Clientes?.findById) {
+            try {
+                const byId = await window.Clientes.findById(clienteId);
+                if (byId) return byId;
+            } catch (e) { }
+        }
+        if (raw && window.Clientes?.findByName) {
+            try {
+                const byName = await window.Clientes.findByName(raw);
+                if (byName) return byName;
+            } catch (e) { }
+        }
+        if (!raw) return null;
         const target = this._normalizeClientName(raw);
-        if (!target) return null;
-        const nameOf = (c) => this._normalizeClientName(c.nombre || c.nombreNorm || '');
-        const findExact = (list) => (list || []).find(c =>
+        const cached = (Interlogic._clientSearchCache || []).find(c =>
             this._normalizeClientName(c.nombre) === target ||
             this._normalizeClientName(c.nombreNorm) === target
-        ) || null;
-        const findLoose = (list) => {
-            const hits = (list || []).filter(c => {
-                const n = nameOf(c);
-                return n && n.includes(target);
-            });
-            if (hits.length === 1) return hits[0];
-            if (hits.length > 1) {
-                const startsWith = hits.filter(c => nameOf(c).startsWith(target));
-                if (startsWith.length === 1) return startsWith[0];
-            }
-            return null;
-        };
-        const search = (list) => findExact(list) || findLoose(list);
-
-        let client = search(window.Clientes?.records);
-        if (client) return client;
-        if (window.Clientes?.loadRecords) {
-            try { await window.Clientes.loadRecords(); } catch (e) { }
-            client = search(window.Clientes?.records);
-            if (client) return client;
-        }
-        client = search(Interlogic._clientSearchCache);
-        if (client) return client;
+        );
+        if (cached) return cached;
         const db = firebase.firestore();
         try {
             const snap = await db.collection('clientes').where('nombreNorm', '==', raw.toLowerCase().replace(/\s+/g, ' ').trim()).limit(1).get();
@@ -136,17 +123,18 @@ const InterlogicCRUD = {
         return null;
     },
 
-    async _showClientObservation(divId, name) {
-        let client = await this._findClientByName(name);
+    async _showClientObservation(divId, name, clienteId) {
+        let client = await this._findClientByName(name, clienteId);
         if (!client && window.Clientes?.refreshRecords) {
             try { await window.Clientes.refreshRecords(); } catch (e) { }
             Interlogic._clientSearchCache = null;
-            client = await this._findClientByName(name);
+            client = await this._findClientByName(name, clienteId);
         }
         if (!client && name) {
             console.warn('[obs] Cliente no encontrado:', name, '| Clientes en memoria:', window.Clientes?.records?.length || 0);
         }
         this._setClientObservation(divId, client);
+        return client;
     },
 
     // Tiempo real estricto solo para el día actual (listener pequeño y barato).
@@ -569,8 +557,9 @@ const InterlogicCRUD = {
             return (select.selectedOptions[0]?.hasAttribute('data-custom') ? modal.querySelector('#il-' + field + '-custom').value : select.value).trim();
         };
 
-        if (record && record.cliente) {
-            self._showClientObservation('il-cliente-observacion', record.cliente);
+        const observationSource = record || sourceRecord;
+        if (observationSource && observationSource.cliente) {
+            self._showClientObservation('il-cliente-observacion', observationSource.cliente, observationSource.clienteId);
         }
 
         var plazoGroup = document.getElementById('il-plazo-group');
@@ -929,6 +918,10 @@ const InterlogicCRUD = {
                     encargado: document.getElementById('il-encargado').value.trim() || '',
                     updatedAt: firebase.firestore.FieldValue.serverTimestamp()
                 };
+
+                if (data.cliente && window.Clientes?.findByName) {
+                    try { const cli = await window.Clientes.findByName(data.cliente); if (cli && cli.id) data.clienteId = cli.id; } catch (e) { }
+                }
 
                 if (data.condicionPago === 'Crédito') {
                     const plazo = parseInt(document.getElementById('il-plazo').value) || 30;
@@ -1946,7 +1939,7 @@ const InterlogicCRUD = {
         sheet.querySelector('.m-sheet-close').focus({ preventScroll: true });
 
         if (record && record.cliente) {
-            this._showClientObservation('mf-cliente-observacion', record.cliente);
+            this._showClientObservation('mf-cliente-observacion', record.cliente, record.clienteId);
         }
 
         var mfDoc = document.getElementById('mf-doc');
@@ -2062,6 +2055,10 @@ const InterlogicCRUD = {
                 cobra: document.getElementById('mf-cobra').value || '',
                 updatedAt: firebase.firestore.FieldValue.serverTimestamp()
             };
+
+            if (data.cliente && window.Clientes?.findByName) {
+                try { var cliMf = await window.Clientes.findByName(data.cliente); if (cliMf && cliMf.id) data.clienteId = cliMf.id; } catch (e) { }
+            }
 
             data.costoEnvio = Math.round(data.bultos * 185) / 100;
             data.costoPorcentaje = data.venta > 0 ? (data.costoEnvio / data.venta) * 100 : 0;

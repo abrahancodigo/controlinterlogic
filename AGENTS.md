@@ -188,6 +188,11 @@ node verify.js --base REF  # compara el bump contra REF (p. ej. HEAD~1 o
 5. Bump: que el `?v=N` en `index.html` haya subido para cada JS/CSS modificado
    segun git, **incluidos archivos nuevos sin trackear** (si no tenia `?v=`, es
    error: agregale `?v=1`).
+6. Observaciones de entrega: que sigan los bloques `#il-cliente-observacion` /
+   `#mf-cliente-observacion`, sus llamadas en escritorio y movil, la busqueda
+   compartida `Clientes.findByName`/`findById`, el guardado de `data.clienteId`
+   y el matching de `utils.js`; ademas ejecuta un test real de ese matching con
+   acentos, mayusculas y texto extra en el nombre.
 
 Sin `--base`, el bump solo cubre cambios sin commitear (git diff contra `HEAD`);
 si el arbol esta limpio no hay nada que verificar y verify lo avisa. Despues de
@@ -204,6 +209,23 @@ Si falla por el bump es lo esperado: sube el `?v=` y vuelve a correrlo hasta que
 - Hay `vercel.json` ademas de Firebase; el deploy normal es Firebase. No borres ninguno.
 - `README.md`/`DEPLOY_GUIDE.md` estan desactualizados (hablan solo de "deliveries").
   La fuente de verdad es el codigo y `index.html`.
+
+### Observaciones de entrega del cliente (no romper)
+
+El modal de Control Interlogic (escritorio **y** movil) muestra
+`clientes.observacionEntrega` del cliente del registro, tanto al crear como al
+editar. Para que no vuelva a perderse:
+
+- No quites los divs `#il-cliente-observacion` ni `#mf-cliente-observacion`.
+- No reimplementes la busqueda de cliente: usa `Clientes.findByName()` /
+  `Clientes.findById()` (unica fuente de verdad).
+- Guarda `data.clienteId` al crear/editar un registro de Interlogic, para que el
+  vinculo no dependa del nombre.
+- No borres `pickBestClientByName` de `utils.js`: tolera acentos, mayusculas y
+  texto extra en el nombre (ej. "Ferreteria X S.A. de C.V." vs "Ferreteria X").
+
+`node verify.js` falla como **error** si se rompe cualquiera de estos invariantes
+(comprueba el cableado y ejecuta un test real del matching).
 
 ## Deploy
 

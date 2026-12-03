@@ -220,6 +220,38 @@ const Clientes = {
     return this.loadRecords();
   },
 
+  async findById(id) {
+    if (!id) return null;
+    const local = (this.records || []).find(r => r && r.id === id);
+    if (local) return local;
+    try { await this.loadRecords(); } catch (e) { }
+    return (this.records || []).find(r => r && r.id === id) || null;
+  },
+
+  async findByName(name) {
+    const raw = String(name || '').trim();
+    if (!raw) return null;
+    const pick = list => (typeof pickBestClientByName === 'function'
+      ? pickBestClientByName(raw, list, c => c && (c.nombre || c.nombreNorm))
+      : null);
+    let client = pick(this.records);
+    if (client) return client;
+    try { await this.loadRecords(); } catch (e) { }
+    client = pick(this.records);
+    if (client) return client;
+    const db = firebase.firestore();
+    const exactNorm = raw.toLowerCase().replace(/\s+/g, ' ').trim();
+    try {
+      const snap = await db.collection('clientes').where('nombreNorm', '==', exactNorm).limit(1).get();
+      if (!snap.empty) return { id: snap.docs[0].id, ...snap.docs[0].data() };
+    } catch (e) { }
+    try {
+      const snap = await db.collection('clientes').where('nombre', '==', raw.replace(/\s+/g, ' ').trim()).limit(1).get();
+      if (!snap.empty) return { id: snap.docs[0].id, ...snap.docs[0].data() };
+    } catch (e) { }
+    return null;
+  },
+
     destroy() {
         // Sin listener que limpiar (usamos get()); la caché conserva su TTL de 5 min
     },
@@ -973,7 +1005,7 @@ const Clientes = {
         var isEdit = !!c;
         var esc = function(v) { return sanitizeHTML(v); };
         var sheet = document.createElement('div');
-        sheet.innerHTML = '<div class="m-sheet-backdrop show" id="mcf-backdrop"></div><div class="m-bottom-sheet show" id="mcf-sheet"><div class="m-sheet-handle"></div><div class="m-sheet-header"><span class="m-sheet-title">' + (isEdit ? 'Editar Cliente' : 'Nuevo Cliente') + '</span><button class="m-sheet-close">✕</button></div><div class="m-sheet-body"><div class="m-form-group"><label>Nombre</label><input type="text" id="mcf-nombre" value="' + esc(c?.nombre) + '"></div><div class="m-form-row"><div class="m-form-group"><label>Teléfono</label><input type="tel" id="mcf-telefono" value="' + esc(c?.telefono) + '"></div><div class="m-form-group"><label>Empresa</label><input type="text" id="mcf-empresa" value="' + esc(c?.empresa) + '"></div></div><div class="m-form-group"><label>Dirección</label><input type="text" id="mcf-direccion" value="' + esc(c?.direccion) + '"></div><div class="m-form-row"><div class="m-form-group"><label>Depto.</label><input type="text" id="mcf-departamento" value="' + esc(c?.departamento || c?.zona) + '"></div><div class="m-form-group"><label>Municipio</label><input type="text" id="mcf-municipio" value="' + esc(c?.municipio) + '"></div><div class="m-form-group"><label>Vendedor</label><input type="text" id="mcf-vendedor" value="' + esc(c?.vendedor) + '"></div></div><div class="m-form-group"><label>Condición de Pago</label><select id="mcf-condicion"><option value="">-</option><option value="Contado"' + (c?.condicionPago==='Contado'?' selected':'') + '>Contado</option><option value="Crédito"' + (c?.condicionPago==='Crédito'?' selected':'') + '>Crédito</option></select></div><div class="m-form-row"><div class="m-form-group"><label>Límite Crédito ($)</label><input type="number" id="mcf-limite" step="0.01" value="' + esc(c?.limiteCredito) + '"></div><div class="m-form-group"><label>Plazo (días)</label><select id="mcf-plazo"><option value="15"' + (c?.plazoPago==15||c?.plazoPago=='15'?' selected':'') + '>15</option><option value="30"' + (!c?.plazoPago||c?.plazoPago==30||c?.plazoPago=='30'?' selected':'') + '>30</option><option value="45"' + (c?.plazoPago==45||c?.plazoPago=='45'?' selected':'') + '>45</option><option value="60"' + (c?.plazoPago==60||c?.plazoPago=='60'?' selected':'') + '>60</option></select></div></div></div><div class="m-sheet-footer"><button class="btn" id="mcf-cancel">Cancelar</button><button class="btn btn-primary" id="mcf-submit">' + (isEdit ? 'Guardar' : 'Crear') + '</button></div></div>';
+        sheet.innerHTML = '<div class="m-sheet-backdrop show" id="mcf-backdrop"></div><div class="m-bottom-sheet show" id="mcf-sheet"><div class="m-sheet-handle"></div><div class="m-sheet-header"><span class="m-sheet-title">' + (isEdit ? 'Editar Cliente' : 'Nuevo Cliente') + '</span><button class="m-sheet-close">✕</button></div><div class="m-sheet-body"><div class="m-form-group"><label>Nombre</label><input type="text" id="mcf-nombre" value="' + esc(c?.nombre) + '"></div><div class="m-form-row"><div class="m-form-group"><label>Teléfono</label><input type="tel" id="mcf-telefono" value="' + esc(c?.telefono) + '"></div><div class="m-form-group"><label>Empresa</label><input type="text" id="mcf-empresa" value="' + esc(c?.empresa) + '"></div></div><div class="m-form-group"><label>Dirección</label><input type="text" id="mcf-direccion" value="' + esc(c?.direccion) + '"></div><div class="m-form-row"><div class="m-form-group"><label>Depto.</label><input type="text" id="mcf-departamento" value="' + esc(c?.departamento || c?.zona) + '"></div><div class="m-form-group"><label>Municipio</label><input type="text" id="mcf-municipio" value="' + esc(c?.municipio) + '"></div><div class="m-form-group"><label>Vendedor</label><input type="text" id="mcf-vendedor" value="' + esc(c?.vendedor) + '"></div></div><div class="m-form-group"><label>Condición de Pago</label><select id="mcf-condicion"><option value="">-</option><option value="Contado"' + (c?.condicionPago==='Contado'?' selected':'') + '>Contado</option><option value="Crédito"' + (c?.condicionPago==='Crédito'?' selected':'') + '>Crédito</option></select></div><div class="m-form-row"><div class="m-form-group"><label>Límite Crédito ($)</label><input type="number" id="mcf-limite" step="0.01" value="' + esc(c?.limiteCredito) + '"></div><div class="m-form-group"><label>Plazo (días)</label><select id="mcf-plazo"><option value="15"' + (c?.plazoPago==15||c?.plazoPago=='15'?' selected':'') + '>15</option><option value="30"' + (!c?.plazoPago||c?.plazoPago==30||c?.plazoPago=='30'?' selected':'') + '>30</option><option value="45"' + (c?.plazoPago==45||c?.plazoPago=='45'?' selected':'') + '>45</option><option value="60"' + (c?.plazoPago==60||c?.plazoPago=='60'?' selected':'') + '>60</option></select></div></div><div class="m-form-group"><label>Observación de entrega</label><textarea id="mcf-observacionEntrega" rows="2" placeholder="Ej: No entregar antes de las 2pm, llamar al llegar" style="width:100%;padding:.6rem .75rem;border:1px solid var(--m-separator);border-radius:10px;font-size:.9rem;resize:vertical;">' + esc(c?.observacionEntrega) + '</textarea></div></div><div class="m-sheet-footer"><button class="btn" id="mcf-cancel">Cancelar</button><button class="btn btn-primary" id="mcf-submit">' + (isEdit ? 'Guardar' : 'Crear') + '</button></div></div>';
         document.body.appendChild(sheet);
 
         var removeSheet = function() {
@@ -993,7 +1025,7 @@ const Clientes = {
                 var nombre = document.getElementById('mcf-nombre').value.trim();
                 if (!nombre) { showToast('El nombre es obligatorio', 'error'); btn.disabled = false; btn.textContent = isEdit ? 'Guardar' : 'Crear'; return; }
                 var deptVal = document.getElementById('mcf-departamento').value.trim();
-                var data = { nombre: nombre, nombreNorm: nombre.toLowerCase().trim(), telefono: document.getElementById('mcf-telefono').value.trim(), empresa: document.getElementById('mcf-empresa').value.trim(), direccion: document.getElementById('mcf-direccion').value.trim(), departamento: deptVal, zona: deptVal, municipio: document.getElementById('mcf-municipio').value.trim(), vendedor: document.getElementById('mcf-vendedor').value.trim(), condicionPago: document.getElementById('mcf-condicion').value, limiteCredito: parseFloat(document.getElementById('mcf-limite').value)||0, plazoPago: parseInt(document.getElementById('mcf-plazo').value)||30, updatedAt: firebase.firestore.FieldValue.serverTimestamp() };
+                var data = { nombre: nombre, nombreNorm: nombre.toLowerCase().trim(), telefono: document.getElementById('mcf-telefono').value.trim(), empresa: document.getElementById('mcf-empresa').value.trim(), direccion: document.getElementById('mcf-direccion').value.trim(), departamento: deptVal, zona: deptVal, municipio: document.getElementById('mcf-municipio').value.trim(), vendedor: document.getElementById('mcf-vendedor').value.trim(), condicionPago: document.getElementById('mcf-condicion').value, limiteCredito: parseFloat(document.getElementById('mcf-limite').value)||0, plazoPago: parseInt(document.getElementById('mcf-plazo').value)||30, observacionEntrega: (document.getElementById('mcf-observacionEntrega')?.value || '').trim(), updatedAt: firebase.firestore.FieldValue.serverTimestamp() };
                 var db = firebase.firestore();
                 if (isEdit) {
                     await db.collection('clientes').doc(id).update(data);
