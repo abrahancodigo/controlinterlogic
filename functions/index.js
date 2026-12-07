@@ -107,7 +107,7 @@ exports.authenticateUsername = onCall({ maxInstances: 20 }, async request => {
   const username = String(request.data?.username || '').trim().toLowerCase();
   const password = String(request.data?.password || '');
 
-  if (!/^[a-z0-9._-]{1,64}$/.test(username) || !password || password.length > 256) {
+  if (!/^[a-z0-9._@-]{1,64}$/.test(username) || !password || password.length > 256) {
     throw new HttpsError('unauthenticated', 'Usuario o contraseña incorrectos.');
   }
 
@@ -151,7 +151,7 @@ exports.authenticateUsername = onCall({ maxInstances: 20 }, async request => {
     });
   }
 
-  const email = String(registry.internalEmail || `${username}@dalse.local`).trim().toLowerCase();
+  const email = String(registry.internalEmail || (username.includes('@') ? username : `${username}@dalse.local`)).trim().toLowerCase();
   const displayName = String(registry.displayName || username).slice(0, 120);
   const matchingUsers = await db.collection('users').where('email', '==', email).get();
   const existingUserData = matchingUsers.docs.map(doc => doc.data());
@@ -272,8 +272,8 @@ exports.createManagedUser = onCall({ maxInstances: 10 }, async request => {
   if (!displayName) {
     throw new HttpsError('invalid-argument', 'El nombre es obligatorio.');
   }
-  if (!/^[a-z0-9._-]{1,64}$/.test(username)) {
-    throw new HttpsError('invalid-argument', 'El usuario solo admite minúsculas, números, punto, guion y guion bajo (sin acentos ni espacios).');
+  if (!/^[a-z0-9._@-]{1,64}$/.test(username)) {
+    throw new HttpsError('invalid-argument', 'El usuario solo admite minúsculas, números, punto, guion, guion bajo y arroba (sin acentos ni espacios).');
   }
   if (password.length < 6 || password.length > 256) {
     throw new HttpsError('invalid-argument', 'La contraseña debe tener entre 6 y 256 caracteres.');
@@ -291,7 +291,7 @@ exports.createManagedUser = onCall({ maxInstances: 10 }, async request => {
     throw new HttpsError('already-exists', 'Ese nombre de usuario ya existe.');
   }
 
-  const internalEmail = `${username}@dalse.local`;
+  const internalEmail = username.includes('@') ? username : `${username}@dalse.local`;
   const matchingUsers = await db.collection('users').where('email', '==', internalEmail).get();
   if (!matchingUsers.empty) {
     throw new HttpsError('already-exists', 'Ese nombre de usuario ya existe.');

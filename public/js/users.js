@@ -499,7 +499,7 @@ Users.showAddUserForm = function () {
                     </div>
                     <div class="form-group" style="margin-bottom: 1rem;">
                         <label ${labelStyle}>Nombre de Usuario</label>
-                        <input type="text" id="new-user-username" required placeholder="Ej. jhon_doe" style="${fieldStyle}">
+                        <input type="text" id="new-user-username" required placeholder="Ej. jhon_doe o juan@empresa.com" style="${fieldStyle}">
                     </div>
                     <div class="form-group" style="margin-bottom: 1rem;">
                         <label ${labelStyle}>Contraseña</label>
