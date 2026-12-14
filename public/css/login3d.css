@@ -1,0 +1,393 @@
+/* ===================================
+   Login 3D — capa visual sobre .auth-screen
+   Solo escritorio (el movil tiene su propio diseno en mobile.css)
+   =================================== */
+
+.auth-scene {
+    position: absolute;
+    inset: 0;
+    perspective: 1100px;
+    perspective-origin: 50% 45%;
+    pointer-events: none;
+    overflow: hidden;
+    z-index: 0;
+}
+
+.auth-scene-depth {
+    position: absolute;
+    inset: -16%;
+    transform-style: preserve-3d;
+    transform: rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
+    transition: transform 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+    will-change: transform;
+}
+
+.auth-grid-plane {
+    position: absolute;
+    left: -25%;
+    right: -25%;
+    bottom: -35%;
+    height: 95%;
+    background-image:
+        linear-gradient(hsla(262, 70%, 52%, 0.18) 1px, transparent 1px),
+        linear-gradient(90deg, hsla(262, 70%, 52%, 0.18) 1px, transparent 1px);
+    background-size: 56px 56px;
+    transform: rotateX(74deg) translateZ(-90px);
+    transform-origin: center bottom;
+    mask-image: linear-gradient(to top, black 0%, rgba(0, 0, 0, 0.55) 38%, transparent 78%);
+    -webkit-mask-image: linear-gradient(to top, black 0%, rgba(0, 0, 0, 0.55) 38%, transparent 78%);
+    animation: authGridDrift 9s linear infinite;
+}
+
+/* ---- Anillos orbitales ---- */
+.auth-ring {
+    position: absolute;
+    border-radius: 50%;
+    border: 1px solid hsla(262, 75%, 55%, 0.22);
+    border-top-color: hsla(270, 96%, 70%, 0.95);
+    border-top-width: 2px;
+    box-shadow: inset 0 0 46px hsla(262, 80%, 60%, 0.10);
+    transform-style: preserve-3d;
+}
+
+.auth-ring-1 {
+    width: 620px; height: 620px;
+    top: 50%; left: 50%;
+    margin: -310px 0 0 -310px;
+    --ring-x: 68deg;
+    animation: authRingSpin 11s linear infinite;
+}
+
+.auth-ring-2 {
+    width: 880px; height: 880px;
+    top: 50%; left: 50%;
+    margin: -440px 0 0 -440px;
+    border-color: hsla(240, 75%, 58%, 0.16);
+    border-top-color: hsla(240, 96%, 72%, 0.85);
+    --ring-x: 74deg;
+    animation: authRingSpin 19s linear infinite reverse;
+}
+
+.auth-ring-3 {
+    width: 430px; height: 430px;
+    top: 50%; left: 50%;
+    margin: -215px 0 0 -215px;
+    border-color: hsla(286, 70%, 60%, 0.18);
+    border-top-color: hsla(286, 96%, 72%, 0.9);
+    --ring-x: 58deg;
+    animation: authRingSpin 7.5s linear infinite;
+}
+
+/* ---- Cubos wireframe 3D ---- */
+.auth-cube-wrap {
+    position: absolute;
+    transform-style: preserve-3d;
+    animation: authCubeFloat var(--float-dur, 14s) ease-in-out infinite;
+    animation-delay: var(--float-delay, 0s);
+}
+
+.auth-cube {
+    position: relative;
+    width: 72px;
+    height: 72px;
+    transform-style: preserve-3d;
+    animation: authCubeSpin var(--spin-dur, 14s) linear infinite;
+    animation-delay: var(--spin-delay, 0s);
+}
+
+.auth-cube i {
+    position: absolute;
+    inset: 0;
+    border: 1px solid hsla(262, 88%, 64%, 0.55);
+    background: linear-gradient(135deg, hsla(262, 88%, 64%, 0.16), hsla(238, 88%, 62%, 0.03));
+    box-shadow: inset 0 0 22px hsla(262, 92%, 68%, 0.20);
+}
+
+.auth-cube i:nth-child(1) { transform: translateZ(36px); }
+.auth-cube i:nth-child(2) { transform: rotateY(180deg) translateZ(36px); }
+.auth-cube i:nth-child(3) { transform: rotateY(90deg) translateZ(36px); }
+.auth-cube i:nth-child(4) { transform: rotateY(-90deg) translateZ(36px); }
+.auth-cube i:nth-child(5) { transform: rotateX(90deg) translateZ(36px); }
+.auth-cube i:nth-child(6) { transform: rotateX(-90deg) translateZ(36px); }
+
+/* ---- Particulas ---- */
+.auth-particle {
+    position: absolute;
+    width: 4px; height: 4px;
+    border-radius: 50%;
+    background: hsl(270, 88%, 68%);
+    box-shadow: 0 0 12px hsla(270, 92%, 66%, 0.9);
+    opacity: 0;
+    animation: authParticleFloat linear infinite;
+}
+
+@keyframes authGridDrift {
+    from { background-position: 0 0, 0 0; }
+    to   { background-position: 0 56px, 56px 0; }
+}
+
+@keyframes authRingSpin {
+    from { transform: rotateX(var(--ring-x, 68deg)) rotateZ(0deg); }
+    to   { transform: rotateX(var(--ring-x, 68deg)) rotateZ(360deg); }
+}
+
+@keyframes authCubeSpin {
+    from { transform: rotateX(0deg) rotateY(0deg) rotateZ(0deg); }
+    to   { transform: rotateX(360deg) rotateY(360deg) rotateZ(360deg); }
+}
+
+@keyframes authCubeFloat {
+    0%, 100% { translate: 0 0 0; }
+    50%      { translate: 0 -38px 0; }
+}
+
+@keyframes authParticleFloat {
+    0%   { opacity: 0; transform: translate3d(0, 40px, 0) scale(0.6); }
+    12%  { opacity: 0.9; }
+    85%  { opacity: 0.6; }
+    100% { opacity: 0; transform: translate3d(var(--drift, 20px), -220px, 0) scale(1.1); }
+}
+
+@keyframes authCardIdle {
+    0%, 100% { translate: 0 0; }
+    50%      { translate: 0 -10px; }
+}
+
+@keyframes authLogoWobble {
+    0%, 100% { rotate: y -11deg; }
+    50%      { rotate: y 11deg; }
+}
+
+@keyframes authBtnSheen {
+    0%, 55% { left: -140%; }
+    82%, 100% { left: 150%; }
+}
+
+@keyframes authTitleFlow {
+    0%, 100% { background-position: 0% 50%; }
+    50%      { background-position: 100% 50%; }
+}
+
+.auth-brand-text h1 {
+    background-image: linear-gradient(100deg,
+        hsl(270, 75%, 38%) 0%,
+        hsl(281, 82%, 53%) 22%,
+        hsl(250, 72%, 50%) 46%,
+        hsl(292, 72%, 56%) 70%,
+        hsl(270, 75%, 38%) 100%);
+    background-size: 260% 100%;
+    background-position: 0% 50%;
+    animation: authTitleFlow 11s ease-in-out infinite;
+}
+
+[data-theme="dark"] .auth-brand-text h1 {
+    background-image: linear-gradient(100deg,
+        hsl(255, 80%, 78%) 0%,
+        hsl(286, 86%, 73%) 22%,
+        hsl(240, 86%, 77%) 46%,
+        hsl(292, 82%, 71%) 70%,
+        hsl(255, 80%, 78%) 100%);
+    background-size: 260% 100%;
+    background-position: 0% 50%;
+}
+
+@media (min-width: 769px) {
+    .auth-container {
+        transform-style: preserve-3d;
+        animation: authFadeIn 0.7s cubic-bezier(0.16, 1, 0.3, 1),
+                   authCardIdle 6.5s ease-in-out 0.7s infinite;
+        transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.35s ease;
+        transform:
+            rotateX(var(--card-tilt-x, 0deg))
+            rotateY(var(--card-tilt-y, 0deg))
+            translateZ(var(--card-lift, 0px));
+    }
+
+    .auth-container:hover {
+        box-shadow:
+            0 44px 90px rgba(76, 29, 149, 0.16),
+            0 0 0 1px rgba(124, 58, 237, 0.10),
+            0 0 60px rgba(139, 92, 246, 0.10);
+    }
+
+    .auth-container::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        pointer-events: none;
+        z-index: 2;
+        opacity: 0;
+        transition: opacity 0.4s ease;
+        background:
+            radial-gradient(240px circle at var(--mx, 50%) var(--my, 50%),
+                rgba(139, 92, 246, 0.15) 0%,
+                rgba(139, 92, 246, 0.05) 42%,
+                transparent 72%),
+            radial-gradient(90px circle at var(--mx, 50%) var(--my, 50%),
+                rgba(255, 255, 255, 0.35) 0%,
+                transparent 70%);
+    }
+
+    .auth-container:hover::after { opacity: 1; }
+
+    .auth-logo {
+        transform: translateZ(34px);
+        animation: authGlow 3s ease-in-out infinite, authLogoWobble 5.5s ease-in-out infinite;
+        transition: box-shadow 0.4s ease;
+    }
+
+    .auth-container:hover .auth-logo {
+        transform: translateZ(52px);
+        animation-play-state: running, paused;
+    }
+
+    .auth-brand-text h1 { transform: translateZ(20px); }
+    .auth-brand-text p { transform: translateZ(14px); }
+
+    .auth-submit-btn {
+        transform: translateZ(10px);
+        position: relative;
+        overflow: hidden;
+    }
+
+    .auth-submit-btn::after {
+        content: '';
+        position: absolute;
+        top: 0;
+        left: -140%;
+        width: 60%;
+        height: 100%;
+        background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.45), transparent);
+        transform: skewX(-18deg);
+        animation: authBtnSheen 3.2s ease-in-out infinite;
+        pointer-events: none;
+    }
+}
+
+[data-theme="dark"] .auth-grid-plane {
+    background-image:
+        linear-gradient(hsla(262, 80%, 62%, 0.22) 1px, transparent 1px),
+        linear-gradient(90deg, hsla(262, 80%, 62%, 0.22) 1px, transparent 1px);
+}
+
+[data-theme="dark"] .auth-ring {
+    border-color: hsla(262, 85%, 68%, 0.16);
+    border-top-color: hsla(270, 96%, 74%, 0.95);
+    box-shadow: inset 0 0 56px hsla(262, 90%, 60%, 0.12);
+}
+
+[data-theme="dark"] .auth-ring-2 {
+    border-color: hsla(240, 85%, 70%, 0.12);
+    border-top-color: hsla(240, 96%, 76%, 0.85);
+}
+
+[data-theme="dark"] .auth-ring-3 {
+    border-color: hsla(286, 85%, 70%, 0.14);
+    border-top-color: hsla(286, 96%, 76%, 0.9);
+}
+
+[data-theme="dark"] .auth-cube i {
+    border-color: hsla(262, 90%, 70%, 0.55);
+    background: linear-gradient(135deg, hsla(262, 90%, 68%, 0.18), hsla(238, 90%, 66%, 0.03));
+    box-shadow: inset 0 0 22px hsla(262, 95%, 72%, 0.24);
+}
+
+[data-theme="dark"] .auth-particle {
+    background: hsl(275, 92%, 74%);
+    box-shadow: 0 0 14px hsla(275, 96%, 72%, 0.95);
+}
+
+[data-theme="dark"] .auth-container:hover {
+    box-shadow:
+        0 44px 90px rgba(0, 0, 0, 0.72),
+        0 0 0 1px rgba(129, 140, 248, 0.18),
+        0 0 70px rgba(139, 92, 246, 0.16);
+}
+
+@media (max-width: 768px) {
+    .auth-scene { display: none; }
+    .auth-container::after { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .auth-brand-text h1 {
+        animation: none !important;
+        background-position: 50% 50% !important;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .auth-scene-depth {
+        transition: transform 0.6s cubic-bezier(0.16, 1, 0.3, 1) !important;
+    }
+
+    .auth-grid-plane {
+        animation-name: authGridDrift !important;
+        animation-duration: 9s !important;
+        animation-timing-function: linear !important;
+        animation-iteration-count: infinite !important;
+    }
+
+    .auth-ring {
+        animation-name: authRingSpin !important;
+        animation-timing-function: linear !important;
+        animation-iteration-count: infinite !important;
+    }
+
+    .auth-ring-1 { animation-duration: 11s !important; }
+    .auth-ring-2 { animation-duration: 19s !important; animation-direction: reverse !important; }
+    .auth-ring-3 { animation-duration: 7.5s !important; }
+
+    .auth-cube-wrap {
+        animation-name: authCubeFloat !important;
+        animation-duration: var(--float-dur, 14s) !important;
+        animation-delay: var(--float-delay, 0s) !important;
+        animation-timing-function: ease-in-out !important;
+        animation-iteration-count: infinite !important;
+    }
+
+    .auth-cube {
+        animation-name: authCubeSpin !important;
+        animation-duration: var(--spin-dur, 14s) !important;
+        animation-delay: var(--spin-delay, 0s) !important;
+        animation-timing-function: linear !important;
+        animation-iteration-count: infinite !important;
+    }
+
+    .auth-particle {
+        animation-name: authParticleFloat !important;
+        animation-duration: 13s !important;
+        animation-timing-function: linear !important;
+        animation-iteration-count: infinite !important;
+    }
+
+    .auth-particle:nth-of-type(3n)   { animation-delay: -4s !important; }
+    .auth-particle:nth-of-type(3n+1) { animation-delay: -9s !important; }
+    .auth-particle:nth-of-type(4n)   { animation-delay: -13s !important; }
+}
+
+@media (min-width: 769px) and (prefers-reduced-motion: reduce) {
+    .auth-container {
+        animation-name: authFadeIn, authCardIdle !important;
+        animation-duration: 0.7s, 6.5s !important;
+        animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1), ease-in-out !important;
+        animation-delay: 0s, 0.7s !important;
+        animation-iteration-count: 1, infinite !important;
+        transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.35s ease !important;
+    }
+
+    .auth-logo {
+        animation-name: authGlow, authLogoWobble !important;
+        animation-duration: 3s, 5.5s !important;
+        animation-timing-function: ease-in-out, ease-in-out !important;
+        animation-iteration-count: infinite, infinite !important;
+    }
+
+    .auth-submit-btn::after {
+        animation-name: authBtnSheen !important;
+        animation-duration: 3.2s !important;
+        animation-timing-function: ease-in-out !important;
+        animation-iteration-count: infinite !important;
+    }
+}

@@ -251,6 +251,7 @@ const App = {
         document.querySelectorAll('.modal-backdrop, .dash-detail-backdrop, .dash-detail-modal, .mf-sheet-root').forEach(el => el.remove());
 
         AccessControl.apply(moduleName);
+        const previousModule = this.currentModule;
         this.currentModule = moduleName;
         this.updateBottomNavActive(moduleName);
         const contentArea = document.getElementById('content-area');
@@ -260,6 +261,16 @@ const App = {
             if (!window.ModuleRegistry || !await ModuleRegistry.render(moduleName)) {
                 console.warn(`Unknown module: ${moduleName}`);
                 this.currentModule = null;
+            }
+            if (contentArea && this.currentModule) {
+                const order = Array.from(document.querySelectorAll('.nav-item[data-module]'))
+                    .map(el => el.dataset.module);
+                const from = previousModule ? order.indexOf(previousModule) : -1;
+                const to = order.indexOf(moduleName);
+                contentArea.dataset.modDir = (from !== -1 && to !== -1 && to < from) ? 'back' : 'fwd';
+                contentArea.classList.remove('mod-enter');
+                void contentArea.offsetWidth;
+                contentArea.classList.add('mod-enter');
             }
         } catch (error) {
             console.error(`Error loading module ${moduleName}:`, error);

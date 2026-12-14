@@ -3,6 +3,7 @@ const admin = require('firebase-admin');
 const { getAuth } = require('firebase-admin/auth');
 const { FieldValue, getFirestore, Timestamp } = require('firebase-admin/firestore');
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
+const { onDocumentWritten } = require('firebase-functions/v2/firestore');
 
 admin.initializeApp();
 
@@ -336,4 +337,263 @@ exports.createManagedUser = onCall({ maxInstances: 10 }, async request => {
   });
 
   return { username, role, uid: authUser.uid };
+});
+
+const SV_OFFSET_MS = -6 * 60 * 60 * 1000;
+
+function dayKeySV(ts) {
+  const d = new Date((ts && ts.toMillis ? ts.toMillis() : Number(ts)) + SV_OFFSET_MS);
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function dayBoundsSV(dateKey) {
+  const p = dateKey.split('-').map(Number);
+  const startMs = Date.UTC(p[0], p[1] - 1, p[2], 6, 0, 0, 0);
+  return {
+    start: Timestamp.fromMillis(startMs),
+    end: Timestamp.fromMillis(startMs + 86400000 - 1)
+  };
+}
+
+function eachDay(start, end) {
+  const out = [];
+  let cur = start;
+  let guard = 0;
+  while (cur <= end && guard++ < 800) {
+    out.push(cur);
+    const p = cur.split('-').map(Number);
+    cur = new Date(Date.UTC(p[0], p[1] - 1, p[2] + 1)).toISOString().slice(0, 10);
+  }
+  return out;
+}
+
+function signedAmt(r, field) {
+  if (!r || r.anulado === true) return 0;
+  const v = Number(r[field]) || 0;
+  return r.doc === 'NC' ? -Math.abs(v) : v;
+}
+
+function emptyBucket() {
+  return {
+    stats: { total: 0, totalCount: 0, contado: 0, contadoCount: 0, credito: 0, creditoCount: 0, dalse: 0, dalseCount: 0, incede: 0, incedeCount: 0 },
+    operational: { pending: 0, delivered: 0 },
+    dims: { carrier: {}, vendedor: {}, zona: {}, cliente: {}, empresa: {}, municipio: {} },
+    matriz: {},
+    recordCount: 0
+  };
+}
+
+function addToDim(map, key, m, isContado, isCredito, isNc) {
+  if (!map[key]) map[key] = { monto: 0, count: 0, contado: 0, credito: 0 };
+  map[key].monto += m;
+  if (!isNc) map[key].count++;
+  if (isContado) map[key].contado += m;
+  else if (isCredito) map[key].credito += m;
+}
+
+function accumulate(bucket, r) {
+  const m = signedAmt(r, 'venta');
+  const isNc = r.doc === 'NC';
+  const cond = String(r.condicionPago || '').toLowerCase().trim();
+  const isContado = cond === 'contado';
+  const isCredito = cond === 'credito' || cond === 'crédito';
+  const emp = String(r.empresa || '').toUpperCase().trim();
+  const ent = String(r.entrega || 'Sin asignar').toUpperCase().trim() || 'SIN ASIGNAR';
+  const vendedor = String(r.vendedor || 'Sin vendedor').trim() || 'Sin vendedor';
+  const zona = String(r.departamento || r.zona || 'Sin departamento').trim() || 'Sin departamento';
+  const cliente = String(r.cliente || 'Sin cliente').trim() || 'Sin cliente';
+  const empresa = String(r.empresa || 'Sin empresa').trim() || 'Sin empresa';
+  const municipio = String(r.municipio || 'Sin municipio').trim() || 'Sin municipio';
+
+  bucket.recordCount++;
+  if (!isNc) {
+    if (r.entregado === true) bucket.operational.delivered++;
+    else bucket.operational.pending++;
+  }
+
+  const s = bucket.stats;
+  s.total += m;
+  if (!isNc) s.totalCount++;
+  if (isContado) { s.contado += m; if (!isNc) s.contadoCount++; }
+  else if (isCredito) { s.credito += m; if (!isNc) s.creditoCount++; }
+  if (emp === 'DALSE') { s.dalse += m; if (!isNc) s.dalseCount++; }
+  if (emp === 'INCEDE') { s.incede += m; if (!isNc) s.incedeCount++; }
+
+  addToDim(bucket.dims.carrier, ent, m, isContado, isCredito, isNc);
+  addToDim(bucket.dims.vendedor, vendedor, m, isContado, isCredito, isNc);
+  addToDim(bucket.dims.zona, zona, m, isContado, isCredito, isNc);
+  addToDim(bucket.dims.cliente, cliente, m, isContado, isCredito, isNc);
+  addToDim(bucket.dims.empresa, empresa, m, isContado, isCredito, isNc);
+  addToDim(bucket.dims.municipio, municipio, m, isContado, isCredito, isNc);
+
+  if (!bucket.matriz[vendedor]) bucket.matriz[vendedor] = {};
+  if (!bucket.matriz[vendedor][zona]) bucket.matriz[vendedor][zona] = { monto: 0, count: 0, contado: 0, credito: 0 };
+  const cell = bucket.matriz[vendedor][zona];
+  cell.monto += m;
+  if (!isNc) cell.count++;
+  if (isContado) cell.contado += m;
+  else if (isCredito) cell.credito += m;
+}
+
+function mergeBucket(target, src) {
+  const ts = target.stats;
+  const ss = src.stats;
+  Object.keys(ss).forEach(k => { ts[k] = (ts[k] || 0) + (ss[k] || 0); });
+  target.operational.pending += src.operational.pending || 0;
+  target.operational.delivered += src.operational.delivered || 0;
+  target.recordCount += src.recordCount || 0;
+  ['carrier', 'vendedor', 'zona', 'cliente', 'empresa', 'municipio'].forEach(dim => {
+    const sm = (src.dims && src.dims[dim]) || {};
+    if (!target.dims[dim]) target.dims[dim] = {};
+    Object.keys(sm).forEach(k => {
+      const t = target.dims[dim];
+      if (!t[k]) t[k] = { monto: 0, count: 0, contado: 0, credito: 0 };
+      t[k].monto += sm[k].monto || 0;
+      t[k].count += sm[k].count || 0;
+      t[k].contado += sm[k].contado || 0;
+      t[k].credito += sm[k].credito || 0;
+    });
+  });
+  Object.keys(src.matriz || {}).forEach(v => {
+    if (!target.matriz[v]) target.matriz[v] = {};
+    Object.keys(src.matriz[v]).forEach(z => {
+      const sc = src.matriz[v][z];
+      if (!target.matriz[v][z]) target.matriz[v][z] = { monto: 0, count: 0, contado: 0, credito: 0 };
+      const tc = target.matriz[v][z];
+      tc.monto += sc.monto || 0;
+      tc.count += sc.count || 0;
+      tc.contado += sc.contado || 0;
+      tc.credito += sc.credito || 0;
+    });
+  });
+}
+
+function dayDocFromBucket(bucket, dayKey) {
+  return {
+    fecha: dayKey,
+    stale: false,
+    computedAt: FieldValue.serverTimestamp(),
+    stats: bucket.stats,
+    operational: bucket.operational,
+    dims: bucket.dims,
+    matriz: bucket.matriz,
+    recordCount: bucket.recordCount
+  };
+}
+
+exports.markDailySummaryStale = onDocumentWritten('interlogic/{recordId}', async event => {
+  const after = event.data && event.data.after;
+  const before = event.data && event.data.before;
+  const data = (after && after.data()) || (before && before.data());
+  if (!data || !data.fecha) return;
+  const key = dayKeySV(data.fecha);
+  await db.collection('resumen_diario').doc(key).set({
+    fecha: key,
+    stale: true,
+    updatedAt: FieldValue.serverTimestamp()
+  }, { merge: true });
+});
+
+exports.getDailySummaries = onCall({ maxInstances: 10, timeoutSeconds: 300, memory: '512MB' }, async request => {
+  if (!request.auth || !request.auth.uid) {
+    throw new HttpsError('unauthenticated', 'Debes iniciar sesión.');
+  }
+  const start = String(request.data && request.data.start || '');
+  const end = String(request.data && request.data.end || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end) || start > end) {
+    throw new HttpsError('invalid-argument', 'Rango de fechas inválido.');
+  }
+  const days = eachDay(start, end);
+  if (days.length > 400) {
+    throw new HttpsError('invalid-argument', 'Rango máximo 400 días.');
+  }
+
+  const existing = {};
+  const snap = await db.collection('resumen_diario')
+    .where('fecha', '>=', start)
+    .where('fecha', '<=', end)
+    .get();
+  snap.forEach(doc => { existing[doc.id] = doc.data(); });
+
+  const needed = days.filter(d => {
+    const s = existing[d];
+    return !s || s.stale === true || typeof s.stats?.total !== 'number';
+  });
+
+  if (needed.length) {
+    const byDay = {};
+    needed.forEach(d => { byDay[d] = emptyBucket(); });
+    let chunkStart = needed[0];
+    while (chunkStart <= needed[needed.length - 1]) {
+      const p = chunkStart.split('-').map(Number);
+      const chunkEndDate = new Date(Date.UTC(p[0], p[1], 0));
+      const chunkEnd = chunkEndDate.toISOString().slice(0, 10) < needed[needed.length - 1]
+        ? chunkEndDate.toISOString().slice(0, 10)
+        : needed[needed.length - 1];
+      const c0 = dayBoundsSV(chunkStart);
+      const c1 = dayBoundsSV(chunkEnd);
+      const spanSnap = await db.collection('interlogic')
+        .where('fecha', '>=', c0.start)
+        .where('fecha', '<=', c1.end)
+        .get();
+      spanSnap.forEach(doc => {
+        const r = doc.data();
+        if (r.anulado === true || !r.fecha) return;
+        const dk = dayKeySV(r.fecha);
+        if (byDay[dk]) accumulate(byDay[dk], r);
+      });
+      const np = chunkEnd.split('-').map(Number);
+      chunkStart = new Date(Date.UTC(np[0], np[1] - 1, np[2] + 1)).toISOString().slice(0, 10);
+    }
+    const batch = db.batch();
+    let n = 0;
+    for (const day of needed) {
+      batch.set(db.collection('resumen_diario').doc(day), dayDocFromBucket(byDay[day], day));
+      n++;
+      if (n === 400) { await batch.commit(); n = 0; }
+    }
+    if (n > 0) await batch.commit();
+
+    const snap2 = await db.collection('resumen_diario')
+      .where('fecha', '>=', start)
+      .where('fecha', '<=', end)
+      .get();
+    snap2.forEach(doc => { existing[doc.id] = doc.data(); });
+  }
+
+  const result = days.map(d => {
+    const s = existing[d];
+    if (s && typeof s.stats?.total === 'number') return s;
+    return { fecha: d, stale: false, stats: emptyBucket().stats, operational: emptyBucket().operational, dims: emptyBucket().dims, matriz: {}, recordCount: 0 };
+  });
+
+  const merged = emptyBucket();
+  const daily = {};
+  for (const s of result) {
+    mergeBucket(merged, s);
+    daily[s.fecha] = {
+      label: s.fecha,
+      total: s.stats.total,
+      totalCount: s.stats.totalCount,
+      contado: s.stats.contado,
+      contadoCount: s.stats.contadoCount,
+      credito: s.stats.credito,
+      creditoCount: s.stats.creditoCount,
+      dalse: s.stats.dalse,
+      incede: s.stats.incede
+    };
+  }
+
+  return {
+    stats: merged.stats,
+    operational: merged.operational,
+    dims: merged.dims,
+    matriz: merged.matriz,
+    recordCount: merged.recordCount,
+    daily,
+    dayCount: days.length
+  };
 });

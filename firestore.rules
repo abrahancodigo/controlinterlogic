@@ -241,5 +241,11 @@ service cloud.firestore {
       allow update: if canWrite();
       allow delete: if isAdmin();
     }
+
+    // Resúmenes diarios precalculados (Cloud Function escribe; clientes solo leen)
+    match /resumen_diario/{dayId} {
+      allow read: if isAuthenticated();
+      allow write: if false;
+    }
   }
 }

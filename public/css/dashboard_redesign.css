@@ -1064,6 +1064,94 @@
     font-size: 11px;
     font-weight: 700;
 }
+
+/* Barra de asignación de entregador + celda editable */
+.dash-assign-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    margin: 0 12px 10px;
+    border: 1px solid var(--dash-border, var(--border-color));
+    border-radius: 10px;
+    background: var(--dash-bg);
+}
+.dash-assign-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--dash-text, var(--text-primary));
+    cursor: pointer;
+}
+.dash-assign-input {
+    flex: 1 1 180px;
+    min-width: 140px;
+    padding: 7px 10px;
+    font-size: 12px;
+    border: 1px solid var(--dash-border, var(--border-color));
+    border-radius: 8px;
+    background: var(--card-bg, #fff);
+    color: var(--text-primary);
+    text-transform: uppercase;
+}
+.dash-assign-apply {
+    padding: 7px 14px;
+    font-size: 12px;
+    font-weight: 700;
+    color: #fff;
+    background: #2563eb;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+}
+.dash-assign-apply:disabled { opacity: 0.45; cursor: not-allowed; }
+.dash-assign-count {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--dash-muted);
+}
+.dash-th-check, .dash-td-check { width: 34px; text-align: center; }
+.dash-editable-entrega { cursor: pointer; position: relative; }
+.dash-editable-entrega:hover { background: rgba(37, 99, 235, 0.08); }
+.dash-entrega-editor {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    z-index: 20;
+    display: flex;
+    gap: 4px;
+    align-items: center;
+    padding: 6px;
+    margin-top: 2px;
+    background: var(--card-bg, #fff);
+    border: 1px solid var(--dash-border, var(--border-color));
+    border-radius: 8px;
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.18);
+}
+.dash-entrega-editor-input {
+    width: 130px;
+    padding: 5px 8px;
+    font-size: 12px;
+    text-transform: uppercase;
+    border: 1px solid var(--dash-border, var(--border-color));
+    border-radius: 6px;
+    background: var(--card-bg, #fff);
+    color: var(--text-primary);
+}
+.dash-entrega-editor-save,
+.dash-entrega-editor-cancel {
+    padding: 5px 9px;
+    font-size: 12px;
+    font-weight: 700;
+    border: none;
+    border-radius: 6px;
+    cursor: pointer;
+}
+.dash-entrega-editor-save { background: #16a34a; color: #fff; }
+.dash-entrega-editor-cancel { background: var(--dash-bg); color: var(--dash-muted); }
 .dash-badge-contado {
     background: #dcfce7;
     color: #166534;

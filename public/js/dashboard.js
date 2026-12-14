@@ -2,6 +2,18 @@
 // Firestore + 1 lectura extra por usuario conectado por cada escritura.
 // Períodos históricos NO usan listener: se cargan con get() (cacheable, sin fan-out).
 const DASHBOARD_MAX_RECORDS = 800;
+// Tarjetas de ranking que se pintan de verdad (el resto se calcula pero no se
+// construye en el DOM: con rangos largos eran miles de tarjetas ocultas).
+const DASH_CARDS_TOP = 5;
+const DASH_CARDS_MAX = 50;
+const DASH_DAY_CARDS_MAX = 120;
+const DASH_CHART_BARS_MAX = 20;
+// Un rango ya descargado se reutiliza este tiempo: volver a un rango anterior,
+// cambiar filtros de dimensión o reabrir el módulo no cuesta lecturas.
+const DASH_RANGE_CACHE_TTL = 600000;
+const DASH_PREV_MAX_RECORDS = 10000;
+const DASH_MAX_RECORDS = 25000;
+const DASH_SUMMARY_MIN_DAYS = 45;
 
 const Dashboard = {
     records: [],
@@ -18,8 +30,13 @@ const Dashboard = {
     _configLoaded: false,
     _agg: null,
     _riesgo: null,
+    _summaryMode: false,
+    _summary: null,
+    _detailRecordsLoaded: false,
     _trendKey: null,
     _trendMonths: null,
+    _rangeCache: {},
+    _rangeDebounce: null,
     _metaMonthKey: '',
     _metaMonthKeySel: '',
     _chartPalette: [
@@ -373,9 +390,15 @@ const Dashboard = {
         document.querySelectorAll('.dash-chip').forEach(c => c.classList.toggle('active', c.dataset.period === 'custom'));
         document.querySelector('.dash')?.classList.add('dash-custom-dates');
         if (this.fechaInicio.getTime() === inicio.getTime() && this.fechaFin.getTime() === fin.getTime()) return;
-        this.fechaInicio = inicio;
-        this.fechaFin = fin;
-        this.subscribeToData();
+        /* "Desde" y "Hasta" disparan dos change seguidos: espera a que el usuario
+           termine y descarga una sola vez (antes eran dos rangos completos). */
+        clearTimeout(this._rangeDebounce);
+        this._rangeDebounce = setTimeout(() => {
+            this._rangeDebounce = null;
+            this.fechaInicio = inicio;
+            this.fechaFin = fin;
+            this.subscribeToData();
+        }, 400);
     },
 
     /* ── Events ── */
@@ -387,6 +410,8 @@ const Dashboard = {
                 const period = chip.dataset.period;
                 document.querySelector('.dash')?.classList.toggle('dash-custom-dates', period === 'custom');
                 if (period === 'custom') return;
+                clearTimeout(this._rangeDebounce);
+                this._rangeDebounce = null;
                 const d = this.getPeriodDates(period);
                 this.fechaInicio = d.inicio;
                 this.fechaFin = d.fin;
@@ -444,7 +469,7 @@ const Dashboard = {
                     const open = document.querySelector('.dash')?.classList.toggle('dash-analysis-open');
                     button.setAttribute('aria-expanded', String(!!open));
                     button.innerHTML = (open ? 'Ocultar análisis de ventas' : 'Ver análisis de ventas') + ' <span aria-hidden="true">' + (open ? '−' : '↗') + '</span>';
-                    requestAnimationFrame(() => this._resizeCharts());
+                    requestAnimationFrame(() => this._resizeCharts(true));
                     return;
                 }
                 const start = formatDateForInput(this.fechaInicio), end = formatDateForInput(this.fechaFin);
@@ -500,17 +525,133 @@ const Dashboard = {
         return Array.isArray(scope) && scope.length ? query.where('entrega', 'in', scope) : query;
     },
 
+    _rangeKey(inicio, fin) {
+        const scope = (window.permissions && window.permissions.entregaScope) || [];
+        return formatDateForInput(inicio) + '|' + formatDateForInput(fin) + '|' + scope.join(',');
+    },
+
+    _cacheGet(key) {
+        const hit = this._rangeCache[key];
+        if (!hit) return null;
+        if (Date.now() - hit.at > DASH_RANGE_CACHE_TTL) { delete this._rangeCache[key]; return null; }
+        return hit.records;
+    },
+
+    _cacheSet(key, records) {
+        this._rangeCache[key] = { at: Date.now(), records };
+        const keys = Object.keys(this._rangeCache);
+        if (keys.length > 4) keys.slice(0, keys.length - 4).forEach(k => { delete this._rangeCache[k]; });
+    },
+
+    _canUseSummary() {
+        if (Object.values(this.dimFilters || {}).some(Boolean)) return false;
+        const scope = window.permissions && window.permissions.entregaScope;
+        if (Array.isArray(scope) && scope.length) return false;
+        const days = Math.round((this.fechaFin - this.fechaInicio) / 86400000) + 1;
+        return days > DASH_SUMMARY_MIN_DAYS;
+    },
+
+    async _loadSummary(requestKey, rangeKey) {
+        showFullLoadOverlay(true, 'Cargando resumen del rango…', 40);
+        try {
+            const fn = firebase.functions().httpsCallable('getDailySummaries');
+            const start = formatDateForInput(this.fechaInicio);
+            const end = formatDateForInput(this.fechaFin);
+            const prev = this.getPrevPeriod(this.fechaInicio, this.fechaFin);
+            const prevStart = formatDateForInput(prev.inicio);
+            const prevEnd = formatDateForInput(prev.fin);
+            const [curRes, prevRes] = await Promise.all([
+                fn({ start, end }),
+                fn({ start: prevStart, end: prevEnd }).catch(() => null)
+            ]);
+            if (this._prevRequestKey !== requestKey) return;
+            this._summary = { cur: curRes.data, prev: prevRes && prevRes.data };
+            this._summaryMode = true;
+            this.records = [];
+            this.prevRecords = [];
+            this._truncated = false;
+            this._detailRecordsLoaded = false;
+            const warnEl = document.getElementById('dash-truncated-warn');
+            if (warnEl) warnEl.style.display = 'none';
+            this._scheduleRender();
+        } catch (err) {
+            console.error('[Dashboard] summary load error:', err);
+            if (this._prevRequestKey !== requestKey) return;
+            this._summaryMode = false;
+            this._summary = null;
+            const reason = (err && (err.code || err.message)) || 'error desconocido';
+            showToast('Resumen no disponible (' + reason + '). Cargando registros…', 'warning');
+            this._fetchRangeRecords(requestKey, rangeKey);
+            return;
+        }
+        if (this._prevRequestKey === requestKey) showFullLoadOverlay(false);
+    },
+
+    _fetchRangeRecords(requestKey, rangeKey) {
+        const baseQuery = this._scopeQuery(firebase.firestore().collection('interlogic'))
+            .where('fecha', '>=', this.fechaInicio)
+            .where('fecha', '<=', this.fechaFin)
+            .orderBy('fecha', 'desc');
+        showFullLoadOverlay(true, 'Descargando el rango…', 0);
+        fetchAllChunked(baseQuery, {
+            chunkSize: 2000,
+            maxRecords: DASH_MAX_RECORDS,
+            onProgress: total => showFullLoadOverlay(true, 'Descargando ' + total.toLocaleString('en-US') + ' registros…', Math.min(95, Math.round(total / 300)))
+        })
+            .then(all => {
+                if (this._prevRequestKey !== requestKey) return;
+                this._cacheSet(rangeKey, all);
+                this.records = all.filter(r => r.anulado !== true);
+                this._truncated = all.length >= DASH_MAX_RECORDS;
+                const warnEl = document.getElementById('dash-truncated-warn');
+                if (warnEl) warnEl.style.display = this._truncated ? 'block' : 'none';
+                this._scheduleRender();
+            })
+            .catch(err => {
+                console.error('[Dashboard] Firestore error:', err);
+                if (this._prevRequestKey === requestKey) showFullLoadOverlay(false);
+                showToast('Error al cargar datos', 'error');
+            })
+            .finally(() => { if (this._prevRequestKey === requestKey) showFullLoadOverlay(false); });
+    },
+
+    async _ensureRecords() {
+        if (!this._summaryMode) return;
+        if (this.records.length > 0) return;
+        if (this._ensureRecordsPromise) return this._ensureRecordsPromise;
+        const requestKey = this._prevRequestKey;
+        const rangeKey = this._rangeKey(this.fechaInicio, this.fechaFin);
+        this._ensureRecordsPromise = new Promise(resolve => {
+            const baseQuery = this._scopeQuery(firebase.firestore().collection('interlogic'))
+                .where('fecha', '>=', this.fechaInicio)
+                .where('fecha', '<=', this.fechaFin)
+                .orderBy('fecha', 'desc');
+            fetchAllChunked(baseQuery, { chunkSize: 2000, maxRecords: DASH_MAX_RECORDS })
+                .then(all => {
+                    if (this._prevRequestKey === requestKey) {
+                        this.records = all.filter(r => r.anulado !== true);
+                        this._cacheSet(rangeKey, all);
+                        this._detailRecordsLoaded = true;
+                    }
+                    resolve();
+                })
+                .catch(() => resolve())
+                .finally(() => { this._ensureRecordsPromise = null; });
+        });
+        return this._ensureRecordsPromise;
+    },
+
     subscribeToData() {
         if (this.unsubscribe) { this.unsubscribe(); this.unsubscribe = null; }
         const requestKey = this._prevRequestKey = {};
         this.prevRecords = [];
         this._trendKey = null;
         this._trendRawKey = null;
+        this._summaryMode = false;
+        this._summary = null;
 
-        const baseQuery = this._scopeQuery(firebase.firestore().collection('interlogic'))
-            .where('fecha', '>=', this.fechaInicio)
-            .where('fecha', '<=', this.fechaFin)
-            .orderBy('fecha', 'desc');
+        const rangeKey = this._rangeKey(this.fechaInicio, this.fechaFin);
+        const cached = this._cacheGet(rangeKey);
 
         const finish = (docs, truncated) => {
             if (this._prevRequestKey !== requestKey) return;
@@ -523,21 +664,28 @@ const Dashboard = {
 
         const onError = (err) => {
             console.error('[Dashboard] Firestore error:', err);
+            if (this._prevRequestKey === requestKey) showFullLoadOverlay(false);
             showToast('Error al cargar datos', 'error');
         };
 
-        if (this._isTodayPeriod()) {
-            const rtQuery = baseQuery.limit(DASHBOARD_MAX_RECORDS);
-            this.unsubscribe = rtQuery.onSnapshot(snap => {
+        if (cached) {
+            finish(cached, false);
+        } else if (this._isTodayPeriod()) {
+            const baseQuery = this._scopeQuery(firebase.firestore().collection('interlogic'))
+                .where('fecha', '>=', this.fechaInicio)
+                .where('fecha', '<=', this.fechaFin)
+                .orderBy('fecha', 'desc');
+            this.unsubscribe = baseQuery.limit(DASHBOARD_MAX_RECORDS).onSnapshot(snap => {
                 finish(snap.docs.map(d => ({ id: d.id, ...d.data() })), snap.size >= DASHBOARD_MAX_RECORDS);
             }, onError);
+        } else if (this._canUseSummary()) {
+            this._loadSummary(requestKey, rangeKey);
+            return;
         } else {
-            fetchAllChunked(baseQuery, { chunkSize: 2000 })
-                .then(all => finish(all, false))
-                .catch(onError);
+            this._fetchRangeRecords(requestKey, rangeKey);
         }
         setTimeout(() => {
-            if (this._prevRequestKey === requestKey) this.fetchPrevPeriod();
+            if (this._prevRequestKey === requestKey && !this._summaryMode) this.fetchPrevPeriod();
         }, 50);
     },
 
@@ -547,33 +695,37 @@ const Dashboard = {
         this.updateDeltas();
     },
 
+    /* Coalesce: varias fuentes (datos del rango, periodo anterior, fin de los
+       gráficos) piden render casi al mismo tiempo. Antes se hacían 2-3 renders
+       completos del dashboard por carga. */
     _scheduleRender() {
-        if (this._renderTimer) {
-            this._renderPending = true;
-            return;
-        }
-        this._renderNow();
+        if (this._renderTimer) return;
         this._renderTimer = setTimeout(() => {
             this._renderTimer = null;
-            if (this._renderPending) {
-                this._renderPending = false;
-                this._renderNow();
-            }
-        }, 250);
+            this._renderNow();
+        }, 60);
     },
 
     fetchPrevPeriod() {
         const requestKey = this._prevRequestKey;
         const prev = this.getPrevPeriod(this.fechaInicio, this.fechaFin);
+        const prevKey = this._rangeKey(prev.inicio, prev.fin);
+        const cached = this._cacheGet(prevKey);
+        if (cached) {
+            this.prevRecords = cached.filter(r => r.anulado !== true);
+            this._scheduleRender();
+            return;
+        }
         fetchAllChunked(
             this._scopeQuery(firebase.firestore().collection('interlogic'))
                 .where('fecha', '>=', prev.inicio)
                 .where('fecha', '<=', prev.fin)
                 .orderBy('fecha', 'desc'),
-            { chunkSize: 2000 }
+            { chunkSize: 2000, maxRecords: DASH_PREV_MAX_RECORDS }
         )
             .then(all => {
                 if (this._prevRequestKey !== requestKey) return;
+                this._cacheSet(prevKey, all);
                 this.prevRecords = all.filter(r => r.anulado !== true);
                 this._scheduleRender();
             })
@@ -682,7 +834,8 @@ const Dashboard = {
                 const name = t.dataset.tab;
                 panels.forEach(p => { p.hidden = p.dataset.panel !== name; });
                 if (name === 'tendencia') this._loadMonthlyTrend();
-                requestAnimationFrame(() => this._resizeCharts());
+                else this._renderPanels();
+                requestAnimationFrame(() => this._resizeCharts(true));
             });
             t.addEventListener('keydown', e => {
                 if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
@@ -695,10 +848,16 @@ const Dashboard = {
         });
     },
 
-    _resizeCharts() {
+    _resizeCharts(force) {
+        /* updateOptions({}) forzaba un re-render completo de cada gráfico y el
+           ResizeObserver lo realimentaba. Ahora solo reacciona a un cambio real
+           de ancho. */
+        const w = Math.round((document.getElementById('content-area') || {}).clientWidth || 0);
+        if (!force && w === this._chartWidth) return;
+        this._chartWidth = w;
         Object.values(this.charts).forEach(c => {
             if (!c) return;
-            try { c.updateOptions({}, false, false); if (typeof c.resize === 'function') c.resize(); } catch (e) {}
+            try { if (typeof c.resize === 'function') c.resize(); } catch (e) {}
         });
     },
 
@@ -725,7 +884,111 @@ const Dashboard = {
         return `<span class="dash-rank-delta ${up ? 'up' : 'down'}" title="Vs periodo anterior">${up ? '▲' : '▼'} ${Math.abs(d).toFixed(1)}%</span>`;
     },
 
+    _computeFromSummary() {
+        const s = this._summary.cur;
+        const p = this._summary.prev;
+        const stats = Object.assign({ totalCount: 0, contadoCount: 0, creditoCount: 0, dalseCount: 0, incedeCount: 0 }, s.stats || {});
+        const dims = (s.dims) || {};
+        const carrierStats = dims.carrier || {};
+        const vendedorStats = dims.vendedor || {};
+        const zonaStats = dims.zona || {};
+        const clienteStats = dims.cliente || {};
+        const empresaStats = dims.empresa || {};
+        const municipioStats = dims.municipio || {};
+        const matriz = s.matriz || {};
+        const dailyStats = {};
+        Object.keys(s.daily || {}).forEach(dk => {
+            const d = s.daily[dk];
+            const parts = dk.split('-').map(Number);
+            const fec = new Date(parts[0], parts[1] - 1, parts[2]);
+            dailyStats[dk] = {
+                label: this.formatDateShort(fec), total: d.total || 0, totalCount: d.totalCount || 0,
+                contado: d.contado || 0, contadoCount: d.contadoCount || 0, credito: d.credito || 0, creditoCount: d.creditoCount || 0,
+                dalse: d.dalse || 0, incede: d.incede || 0
+            };
+        });
+        const operational = s.operational || { pending: 0, delivered: 0 };
+        const pendingEl = document.getElementById('home-pending');
+        const deliveredEl = document.getElementById('home-delivered');
+        if (pendingEl) pendingEl.textContent = String(operational.pending || 0);
+        if (deliveredEl) deliveredEl.textContent = String(operational.delivered || 0);
+        const scope = document.getElementById('home-scope');
+        if (scope) scope.textContent = 'Período: ' + this.formatDateShort(this.fechaInicio) + ' — ' + this.formatDateShort(this.fechaFin);
+        this._activeRecords = [];
+
+        const prevStats = (p && p.stats) || { total: 0, contado: 0, credito: 0, dalse: 0, incede: 0 };
+        const prevDims = (p && p.dims) || {};
+        const toMontoMap = obj => {
+            const out = {};
+            Object.keys(obj || {}).forEach(k => { out[k] = (obj[k] && obj[k].monto) || 0; });
+            return out;
+        };
+        const prevV = toMontoMap(prevDims.vendedor);
+        const prevZ = toMontoMap(prevDims.zona);
+        const prevC = toMontoMap(prevDims.carrier);
+        this._dimDeltas = {
+            vendedor: this._dimPct(toMontoMap(vendedorStats), prevV),
+            zona: this._dimPct(toMontoMap(zonaStats), prevZ),
+            carrier: this._dimPct(toMontoMap(carrierStats), prevC)
+        };
+        const curRiesgo = {};
+        Object.keys(clienteStats).forEach(k => { if (k && k !== 'Sin cliente') curRiesgo[k] = clienteStats[k].monto || 0; });
+        const prevRiesgo = {};
+        const prevCliente = prevDims.cliente || {};
+        Object.keys(prevCliente).forEach(k => { if (k && k !== 'Sin cliente') prevRiesgo[k] = prevCliente[k].monto || 0; });
+        this._riesgoData = { curRiesgo, prevRiesgo };
+        this._totalsCache = {
+            cur: { total: stats.total || 0, contado: stats.contado || 0, credito: stats.credito || 0, dalse: stats.dalse || 0, incede: stats.incede || 0 },
+            prev: { total: prevStats.total || 0, contado: prevStats.contado || 0, credito: prevStats.credito || 0, dalse: prevStats.dalse || 0, incede: prevStats.incede || 0 }
+        };
+
+        const carrierNames = Object.entries(carrierStats)
+            .sort((a, b) => (b[1].monto || 0) - (a[1].monto || 0))
+            .map(([name]) => name);
+        const carrierBarData = carrierNames.map(name => Math.round((carrierStats[name] && carrierStats[name].monto) || 0));
+
+        this.updateKpiCards(stats);
+        const vendedorNames = Object.entries(vendedorStats).sort((a, b) => (b[1].monto || 0) - (a[1].monto || 0)).map(([n]) => n);
+        const zonaNames = Object.entries(zonaStats).sort((a, b) => (b[1].monto || 0) - (a[1].monto || 0)).map(([n]) => n);
+        const topVendedorChart = vendedorNames.slice(0, 10);
+        const topZonaChart = zonaNames.slice(0, 10);
+        const topCarrierChart = carrierNames.slice(0, DASH_CHART_BARS_MAX);
+        this.updateCharts({
+            donut: { contado: Math.round(stats.contado || 0), credito: Math.round(stats.credito || 0), contadoCount: stats.contadoCount || 0, creditoCount: stats.creditoCount || 0 },
+            incede: { dalse: Math.round(stats.dalse || 0), incede: Math.round(stats.incede || 0), dalseCount: stats.dalseCount || 0, incedeCount: stats.incedeCount || 0, total: stats.totalCount || 0 },
+            bar: { categories: topCarrierChart, data: carrierBarData.slice(0, DASH_CHART_BARS_MAX), count: carrierNames.reduce((a, n) => a + ((carrierStats[n] && carrierStats[n].count) || 0), 0) },
+            vendedor: { categories: topVendedorChart, data: topVendedorChart.map(n => Math.round(vendedorStats[n].monto || 0)), count: vendedorNames.reduce((a, n) => a + ((vendedorStats[n] && vendedorStats[n].count) || 0), 0) },
+            zona: { categories: topZonaChart, data: topZonaChart.map(n => Math.round(zonaStats[n].monto || 0)), count: zonaNames.reduce((a, n) => a + ((zonaStats[n] && zonaStats[n].count) || 0), 0) }
+        });
+        this._agg = { vendedor: vendedorStats, zona: zonaStats, carrier: carrierStats, cliente: clienteStats, empresa: empresaStats, municipio: municipioStats, daily: dailyStats, matriz, stats };
+        this._renderPanels();
+        const badge = document.getElementById('dash-dia-resumen');
+        if (badge) badge.textContent = Object.keys(dailyStats).length + ' días';
+        this._metaMonthKey = this._monthKeyFromDate(this.fechaFin);
+        this._metaMonthKeySel = this._metaMonthKey;
+        const rb = document.getElementById('dash-resumen-count');
+        if (rb) rb.textContent = (s.recordCount || 0) + ' registros';
+        this._computeRiesgo();
+        const cur = this._totalsCache.cur;
+        const prev = this._totalsCache.prev;
+        const pct = (c, pr) => pr !== 0 ? ((c - pr) / Math.abs(pr) * 100) : null;
+        this.renderInsights({ stats, dailyStats, vendedorStats, zonaStats, carrierStats, deltas: { total: pct(cur.total, prev.total) } });
+        this._updateRangeLabel();
+        const pillTotal = document.getElementById('dash-float-pill-total');
+        const pillCount = document.getElementById('dash-float-pill-count');
+        if (pillTotal) pillTotal.textContent = this.formatMoney(stats.total || 0);
+        if (pillCount) pillCount.textContent = `${stats.totalCount || 0} ent.`;
+        this._fitKpiValues();
+        const trendPanel = document.querySelector('.dash-tabpanel[data-panel="tendencia"]');
+        if (trendPanel && trendPanel.hidden === false) this._loadMonthlyTrend();
+        else this._trendKey = null;
+    },
+
     computeAndRender() {
+        if (this._summaryMode && this._summary) {
+            this._computeFromSummary();
+            return;
+        }
         const operational = this.records.filter(r => r.anulado !== true && r.doc !== 'NC');
         const delivered = operational.filter(r => r.entregado === true).length;
         const pendingEl = document.getElementById('home-pending');
@@ -822,6 +1085,46 @@ const Dashboard = {
             if (emp === 'INCEDE') dailyStats[dk].incede += m;
         });
 
+        const curRiesgo = {};
+        records.forEach(r => { const c = (r.cliente || '').trim(); if (c) curRiesgo[c] = (curRiesgo[c] || 0) + signedAmount(r, 'venta'); });
+        const prevFiltered = this._applyDimFilters(this.prevRecords || []);
+        const prevStats = { total: 0, contado: 0, credito: 0, dalse: 0, incede: 0 };
+        const prevV = {}, prevZ = {}, prevC = {};
+        const prevRiesgo = {};
+        prevFiltered.forEach(r => {
+            const m = signedAmount(r, 'venta');
+            const cond = (r.condicionPago || '').toLowerCase().trim();
+            const empP = (r.empresa || '').toUpperCase().trim();
+            prevStats.total += m;
+            if (cond === 'contado') prevStats.contado += m;
+            else if (cond === 'credito' || cond === 'crédito') prevStats.credito += m;
+            if (empP === 'DALSE') prevStats.dalse += m;
+            if (empP === 'INCEDE') prevStats.incede += m;
+            const vn = (r.vendedor || 'Sin vendedor').trim() || 'Sin vendedor';
+            prevV[vn] = (prevV[vn] || 0) + m;
+            const zn = (r.departamento || r.zona || 'Sin departamento').trim() || 'Sin departamento';
+            prevZ[zn] = (prevZ[zn] || 0) + m;
+            const cn = (r.entrega || 'Sin asignar').toUpperCase().trim();
+            prevC[cn] = (prevC[cn] || 0) + m;
+            const c = (r.cliente || '').trim();
+            if (c) prevRiesgo[c] = (prevRiesgo[c] || 0) + m;
+        });
+        const toMontoMap = obj => {
+            const out = {};
+            Object.keys(obj).forEach(k => { out[k] = obj[k].monto; });
+            return out;
+        };
+        this._dimDeltas = {
+            vendedor: this._dimPct(toMontoMap(vendedorStats), prevV),
+            zona: this._dimPct(toMontoMap(zonaStats), prevZ),
+            carrier: this._dimPct(toMontoMap(carrierStats), prevC)
+        };
+        this._riesgoData = { curRiesgo, prevRiesgo };
+        this._totalsCache = {
+            cur: { total: stats.total, contado: stats.contado, credito: stats.credito, dalse: stats.dalse, incede: stats.incede },
+            prev: prevStats
+        };
+
         const carrierNames = Object.entries(carrierStats)
             .sort((a, b) => b[1].monto - a[1].monto)
             .map(([name]) => name);
@@ -832,32 +1135,31 @@ const Dashboard = {
         this.updateKpiCards(stats);
         const vendedorNames = Object.entries(vendedorStats).sort((a, b) => b[1].monto - a[1].monto).map(([n]) => n);
         const zonaNames = Object.entries(zonaStats).sort((a, b) => b[1].monto - a[1].monto).map(([n]) => n);
+        /* A los gráficos solo les llega lo que cabe en pantalla: ApexCharts con
+           cientos de categorías bloqueaba el hilo y luego se sobreescribía. */
+        const topVendedorChart = vendedorNames.slice(0, 10);
+        const topZonaChart = zonaNames.slice(0, 10);
+        const topCarrierChart = carrierNames.slice(0, DASH_CHART_BARS_MAX);
         this.updateCharts({
             donut: { contado: Math.round(stats.contado), credito: Math.round(stats.credito), contadoCount: stats.contadoCount, creditoCount: stats.creditoCount },
             incede: { dalse: Math.round(stats.dalse), incede: Math.round(stats.incede), dalseCount: stats.dalseCount, incedeCount: stats.incedeCount, total: stats.totalCount },
-            bar: { categories: carrierNames, data: carrierBarData, count: carrierNames.reduce((a, n) => a + ((carrierStats[n] && carrierStats[n].count) || 0), 0) },
-            vendedor: { categories: vendedorNames, data: vendedorNames.map(n => Math.round(vendedorStats[n].monto)), count: vendedorNames.reduce((a, n) => a + ((vendedorStats[n] && vendedorStats[n].count) || 0), 0) },
-            zona: { categories: zonaNames, data: zonaNames.map(n => Math.round(zonaStats[n].monto)), count: zonaNames.reduce((a, n) => a + ((zonaStats[n] && zonaStats[n].count) || 0), 0) }
+            bar: { categories: topCarrierChart, data: carrierBarData.slice(0, DASH_CHART_BARS_MAX), count: carrierNames.reduce((a, n) => a + ((carrierStats[n] && carrierStats[n].count) || 0), 0) },
+            vendedor: { categories: topVendedorChart, data: topVendedorChart.map(n => Math.round(vendedorStats[n].monto)), count: vendedorNames.reduce((a, n) => a + ((vendedorStats[n] && vendedorStats[n].count) || 0), 0) },
+            zona: { categories: topZonaChart, data: topZonaChart.map(n => Math.round(zonaStats[n].monto)), count: zonaNames.reduce((a, n) => a + ((zonaStats[n] && zonaStats[n].count) || 0), 0) }
         });
-        this.updateCarrierStats(carrierStats, stats.total);
-        this.updateVendedorStats(vendedorStats, stats.total);
-        this.updateZonaStats(zonaStats, stats.total);
-        this._renderDimCards('dash-cliente-grid', 'dash-cliente-resumen', clienteStats, stats.total, 'cliente');
-        this._renderDimCards('dash-empresa-grid', 'dash-empresa-resumen', empresaStats, stats.total, 'empresa');
-        this._renderDimCards('dash-municipio-grid', 'dash-municipio-resumen', municipioStats, stats.total, 'municipio');
-        this.updateAcumuladoVendedor(vendedorStats);
-        this.updateMatriz(matriz, vendedorStats, zonaStats);
-        this.updateDayCards(dailyStats);
+        /* Solo se pinta la pestaña visible: antes cada render construía las 10
+           pestañas (decenas de miles de nodos ocultos) de golpe. */
+        this._agg = { vendedor: vendedorStats, zona: zonaStats, carrier: carrierStats, cliente: clienteStats, empresa: empresaStats, municipio: municipioStats, daily: dailyStats, matriz, stats };
+        this._renderPanels();
         const badge = document.getElementById('dash-dia-resumen');
         if (badge) badge.textContent = Object.keys(dailyStats).length + ' días';
         this._metaMonthKey = this._monthKeyFromDate(this.fechaFin);
         this._metaMonthKeySel = this._metaMonthKey;
         const rb = document.getElementById('dash-resumen-count');
         if (rb) rb.textContent = records.length + ' registros';
-        this._agg = { vendedor: vendedorStats, zona: zonaStats, carrier: carrierStats, cliente: clienteStats, empresa: empresaStats, municipio: municipioStats, daily: dailyStats, stats };
-        this._computeRiesgo(records);
-        const cur = this.computeTotals(records);
-        const prev = this.computeTotals(this._applyDimFilters(this.prevRecords || []));
+        this._computeRiesgo();
+        const cur = this._totalsCache.cur;
+        const prev = this._totalsCache.prev;
         const pct = (c, p) => p !== 0 ? ((c - p) / Math.abs(p) * 100) : null;
         this.renderInsights({ stats, dailyStats, vendedorStats, zonaStats, carrierStats, deltas: { total: pct(cur.total, prev.total) } });
         this._updateRangeLabel();
@@ -871,6 +1173,46 @@ const Dashboard = {
         const trendPanel = document.querySelector('.dash-tabpanel[data-panel="tendencia"]');
         if (trendPanel && trendPanel.hidden === false) this._loadMonthlyTrend();
         else this._trendKey = null;
+    },
+
+    _activeTab() {
+        const t = document.querySelector('.dash-tab.active');
+        return t ? t.dataset.tab : 'resumen';
+    },
+
+    _renderPanels() {
+        const a = this._agg;
+        if (!a) return;
+        const total = a.stats ? a.stats.total : 0;
+        switch (this._activeTab()) {
+            case 'vendedor':
+                this.updateVendedorStats(a.vendedor, total);
+                this.updateAcumuladoVendedor(a.vendedor);
+                break;
+            case 'zona':
+                this.updateZonaStats(a.zona, total);
+                break;
+            case 'entregador':
+                this.updateCarrierStats(a.carrier, total);
+                break;
+            case 'matriz':
+                this.updateMatriz(a.matriz || {}, a.vendedor, a.zona);
+                break;
+            case 'dia':
+                this.updateDayCards(a.daily);
+                break;
+            case 'cliente':
+                this._renderDimCards('dash-cliente-grid', 'dash-cliente-resumen', a.cliente, total, 'cliente');
+                break;
+            case 'empresa':
+                this._renderDimCards('dash-empresa-grid', 'dash-empresa-resumen', a.empresa, total, 'empresa');
+                break;
+            case 'municipio':
+                this._renderDimCards('dash-municipio-grid', 'dash-municipio-resumen', a.municipio, total, 'municipio');
+                break;
+            default:
+                break;
+        }
     },
 
     /* ── Update KPI cards ── */
@@ -955,32 +1297,68 @@ const Dashboard = {
         const box = document.getElementById('dash-filters');
         if (!box) return;
         const active = Object.values(this.dimFilters).filter(Boolean).length;
-        box.innerHTML = this._dimFilterDefs().map(d => `
+        const clearHtml = `<button class="dash-filter-clear" id="dash-filter-clear"${active ? '' : ' hidden'}>Limpiar filtros (${active})</button>`;
+        if (box.querySelector('select[data-dim]')) {
+            /* Los select ya existen: reescribir el bloque recargaba miles de
+               <option> en cada cambio de filtro. Solo se refresca el botón. */
+            const clearBtn = box.querySelector('#dash-filter-clear');
+            if (clearBtn) clearBtn.outerHTML = clearHtml;
+        } else {
+            box.innerHTML = this._dimFilterDefs().map(d => `
             <label class="dash-filter">
                 <span class="dash-filter-label">${d.label}</span>
                 <select class="dash-filter-select" data-dim="${d.key}"><option value="">Todos</option></select>
-            </label>`).join('') +
-            `<button class="dash-filter-clear" id="dash-filter-clear"${active ? '' : ' hidden'}>Limpiar filtros (${active})</button>`;
+            </label>`).join('') + clearHtml;
+        }
         this._populateDimFilters();
         this._setupDimFilters();
     },
 
+    _dimOptSets: null,
+
     _populateDimFilters() {
         const box = document.getElementById('dash-filters');
         if (!box) return;
-        this._dimFilterDefs().forEach(d => {
+        const defs = this._dimFilterDefs();
+        const sig = (this._summaryMode ? 'sum' : (this.records || []).length) + '|' + formatDateForInput(this.fechaInicio) + '|' + formatDateForInput(this.fechaFin);
+        if (!this._dimOptSets || this._dimOptSets.sig !== sig) {
+            const vals = {};
+            defs.forEach(d => { vals[d.key] = {}; });
+            if (this._summaryMode && this._summary && this._summary.cur && this._summary.cur.dims) {
+                const dm = this._summary.cur.dims;
+                const dimKeyFor = { vendedor: 'vendedor', empresa: 'empresa', zona: 'zona', municipio: 'municipio', cliente: 'cliente' };
+                defs.forEach(d => {
+                    const src = dimKeyFor[d.key] && dm[dimKeyFor[d.key]];
+                    if (src) Object.keys(src).forEach(k => { if (k) vals[d.key][k] = true; });
+                });
+                vals.condicion = { 'Contado': true, 'Crédito': true };
+            } else {
+                (this.records || []).forEach(r => {
+                    defs.forEach(d => {
+                        const v = this._dimRecordValue(r, d.key);
+                        if (v) vals[d.key][v] = true;
+                    });
+                });
+            }
+            const lists = {};
+            defs.forEach(d => { lists[d.key] = Object.keys(vals[d.key]).sort((a, b) => a.localeCompare(b)); });
+            this._dimOptSets = { sig, vals, lists };
+        }
+        const sets = this._dimOptSets;
+        defs.forEach(d => {
             const sel = box.querySelector(`select[data-dim="${d.key}"]`);
             if (!sel) return;
-            const vals = {};
-            (this.records || []).forEach(r => { const v = this._dimRecordValue(r, d.key); if (v) vals[v] = true; });
-            const list = Object.keys(vals).sort((a, b) => a.localeCompare(b));
             const cur = this.dimFilters[d.key];
+            const elemSig = sig + '|' + cur;
+            if (sel.dataset.dimSig === elemSig) return;
+            const list = sets.lists[d.key];
             const opts = ['<option value="">Todos</option>'];
-            if (cur && !vals[cur]) opts.push(`<option value="${this._escapeAttr(cur)}" selected>${this._escapeHtml(cur)}</option>`);
+            if (cur && !sets.vals[d.key][cur]) opts.push(`<option value="${this._escapeAttr(cur)}" selected>${this._escapeHtml(cur)}</option>`);
             opts.push(list.map(v =>
                 `<option value="${this._escapeAttr(v)}"${v === cur ? ' selected' : ''}>${this._escapeHtml(v)}</option>`
             ).join(''));
             sel.innerHTML = opts.join('');
+            sel.dataset.dimSig = elemSig;
         });
     },
 
@@ -992,6 +1370,13 @@ const Dashboard = {
             const sel = e.target.closest('select[data-dim]');
             if (!sel) return;
             this.dimFilters[sel.dataset.dim] = sel.value;
+            if (this._summaryMode) {
+                this._summaryMode = false;
+                this._summary = null;
+                this._renderDimFilters();
+                this.subscribeToData();
+                return;
+            }
             this._renderDimFilters();
             this.computeAndRender();
         });
@@ -1033,7 +1418,7 @@ const Dashboard = {
             this.comisiones = this.comisiones || {};
         }
         this._configLoaded = true;
-        if (this.records && this.records.length) this.computeAndRender();
+        if (this.records && this.records.length) this._scheduleRender();
     },
 
     _monthKeyFromDate(d) {
@@ -1147,10 +1532,10 @@ const Dashboard = {
     },
 
     /* ── Clientes en riesgo (churn) ── */
-    _computeRiesgo(records) {
-        const curCli = {}, prevCli = {};
-        (records || []).forEach(r => { const c = (r.cliente || '').trim(); if (c) curCli[c] = (curCli[c] || 0) + signedAmount(r, 'venta'); });
-        this._applyDimFilters(this.prevRecords || []).forEach(r => { const c = (r.cliente || '').trim(); if (c) prevCli[c] = (prevCli[c] || 0) + signedAmount(r, 'venta'); });
+    _computeRiesgo() {
+        const data = this._riesgoData || { curRiesgo: {}, prevRiesgo: {} };
+        const curCli = data.curRiesgo;
+        const prevCli = data.prevRiesgo;
         const enRiesgo = Object.keys(prevCli).filter(c => !(c in curCli)).map(c => ({ name: c, monto: prevCli[c] })).sort((a, b) => b.monto - a.monto);
         const nuevos = Object.keys(curCli).filter(c => !(c in prevCli)).map(c => ({ name: c, monto: curCli[c] })).sort((a, b) => b.monto - a.monto);
         this._riesgo = { enRiesgo, nuevos };
@@ -1162,7 +1547,7 @@ const Dashboard = {
         if (!box) return;
         const badge = document.getElementById('dash-riesgo-resumen');
         const r = this._riesgo || { enRiesgo: [], nuevos: [] };
-        const hasPrev = (this.prevRecords || []).length > 0;
+        const hasPrev = this._summaryMode ? !!(this._summary && this._summary.prev) : (this.prevRecords || []).length > 0;
         if (badge) badge.textContent = hasPrev ? (r.enRiesgo.length + ' en riesgo') : 'sin periodo previo';
         if (!hasPrev) { box.innerHTML = '<p class="dash-riesgo-empty">Selecciona un rango con periodo anterior para detectar clientes que dejaron de comprar.</p>'; return; }
         if (r.enRiesgo.length === 0 && r.nuevos.length === 0) { box.innerHTML = '<p class="dash-riesgo-empty">Sin cambios: los clientes del periodo anterior siguen comprando.</p>'; return; }
@@ -1189,15 +1574,53 @@ const Dashboard = {
         const start = new Date(end.getFullYear(), end.getMonth() - (months - 1), 1, 0, 0, 0);
         const rangeKey = formatDateForInput(start) + '|' + formatDateForInput(end);
         try {
+            if (this._summaryMode && this._summary && this._summary.cur && this._summary.cur.daily) {
+                const daily = this._summary.cur.daily;
+                const buckets = [];
+                for (let i = 0; i < months; i++) {
+                    const d = new Date(end.getFullYear(), end.getMonth() - (months - 1) + i, 1);
+                    buckets.push({ key: d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'), label: this.formatMonthShort(d.getMonth()) + " '" + String(d.getFullYear()).slice(2), total: 0, count: 0, contado: 0, credito: 0 });
+                }
+                const map = {};
+                buckets.forEach(b => { map[b.key] = b; });
+                Object.keys(daily).forEach(dk => {
+                    const parts = dk.split('-').map(Number);
+                    const k = parts[0] + '-' + String(parts[1]).padStart(2, '0');
+                    const b = map[k];
+                    if (!b) return;
+                    const d = daily[dk];
+                    b.total += d.total || 0;
+                    b.count += d.totalCount || 0;
+                    b.contado += d.contado || 0;
+                    b.credito += d.credito || 0;
+                });
+                this._trendKey = key;
+                this._trendMonths = buckets;
+                this._renderTrend(buckets);
+                this._renderTrendTable();
+                return;
+            }
             // Los 6 meses se leen una sola vez; cambiar filtros de dimensión solo
             // re-filtra en memoria en vez de volver a descargar el rango.
             if (this._trendRawKey !== rangeKey) {
-                const base = this._scopeQuery(firebase.firestore().collection('interlogic'))
-                    .where('fecha', '>=', start)
-                    .where('fecha', '<=', end)
-                    .orderBy('fecha', 'desc');
-                const all = await fetchAllChunked(base, { chunkSize: 2000 });
-                this._trendRaw = all.filter(r => r.anulado !== true);
+                /* Si la ventana de 6 meses ya está dentro del rango cargado, se
+                   reutiliza: abrir la pestaña Tendencia no cuesta lecturas. */
+                const covered = (this.records || []).length > 0 && this.fechaInicio <= start && this.fechaFin >= end;
+                const trendKey = this._rangeKey(start, end);
+                const cached = covered ? null : this._cacheGet(trendKey);
+                if (covered) {
+                    this._trendRaw = this.records;
+                } else if (cached) {
+                    this._trendRaw = cached.filter(r => r.anulado !== true);
+                } else {
+                    const base = this._scopeQuery(firebase.firestore().collection('interlogic'))
+                        .where('fecha', '>=', start)
+                        .where('fecha', '<=', end)
+                        .orderBy('fecha', 'desc');
+                    const all = await fetchAllChunked(base, { chunkSize: 2000 });
+                    this._cacheSet(trendKey, all);
+                    this._trendRaw = all.filter(r => r.anulado !== true);
+                }
                 this._trendRawKey = rangeKey;
             }
             let recs = this._applyDimFilters(this._trendRaw || []);
@@ -1259,7 +1682,13 @@ const Dashboard = {
     /* ── Exportar tab por tab ── */
     _exportTab(key) {
         const a = this._agg || {};
-        if (key === 'resumen') return this.exportDetailToExcel(this._activeRecords || [], 'Detalle periodo');
+        if (key === 'resumen') {
+            this._ensureRecords().then(() => {
+                const base = this._activeRecords && this._activeRecords.length ? this._activeRecords : this.records;
+                this.exportDetailToExcel(base, 'Detalle periodo');
+            });
+            return;
+        }
         if (key === 'dia') return this._exportDaily(a.daily);
         if (key === 'tendencia') return this._exportTrend();
         const titles = { vendedor: 'Vendedores', zona: 'Departamentos', carrier: 'Entregadores', cliente: 'Clientes', empresa: 'Empresas', municipio: 'Municipios' };
@@ -1352,17 +1781,6 @@ const Dashboard = {
         sub('dash-dalse-sub', s.total > 0 ? ((s.dalse / s.total) * 100).toFixed(0) + '% del total' : '');
         sub('dash-incede-sub', s.total > 0 ? ((s.incede / s.total) * 100).toFixed(0) + '% del total' : '');
 
-        try {
-            const act = this._activeRecords || this.records;
-            const prv = this._applyDimFilters(this.prevRecords || []);
-            const curV = this._aggregateDim(act, 'vendedor');
-            const prevV = this._aggregateDim(prv, 'vendedor');
-            const curC = this._aggregateDim(act, 'carrier');
-            const prevC = this._aggregateDim(prv, 'carrier');
-            const curZ = this._aggregateDim(act, 'zona');
-            const prevZ = this._aggregateDim(prv, 'zona');
-            this._dimDeltas = { vendedor: this._dimPct(curV, prevV), zona: this._dimPct(curZ, prevZ), carrier: this._dimPct(curC, prevC) };
-        } catch (e) { this._dimDeltas = { vendedor: {}, zona: {}, carrier: {} }; }
         const dalseCard = document.querySelector('.dash-kpi-icon-dalse')?.closest('.dash-kpi-card');
         if (dalseCard) {
             if (s.dalseCount === 0) dalseCard.classList.add('dash-kpi-empty');
@@ -1378,8 +1796,8 @@ const Dashboard = {
 
     /* ── Update deltas ── */
     updateDeltas() {
-        const cur = this.computeTotals(this._applyDimFilters(this.records));
-        const prev = this.computeTotals(this._applyDimFilters(this.prevRecords));
+        const cur = (this._totalsCache && this._totalsCache.cur) || this.computeTotals(this._applyDimFilters(this.records));
+        const prev = (this._totalsCache && this._totalsCache.prev) || this.computeTotals(this._applyDimFilters(this.prevRecords));
 
         const deltaEls = {
             total: 'dash-total-delta',
@@ -1781,16 +2199,7 @@ const Dashboard = {
 
         // — Mobile resize handling: ResizeObserver + orientationchange
         const _debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
-        const _handleChartResize = _debounce(() => {
-            Object.values(this.charts).forEach(c => {
-                if (!c) return;
-                try {
-                    // Force ApexCharts to recalc width; height handled by CSS (260 mobile / 380 desktop)
-                    c.updateOptions({}, false, false);
-                    if (typeof c.resize === 'function') c.resize();
-                } catch(e) {}
-            });
-        }, 120);
+        const _handleChartResize = _debounce(() => { this._resizeCharts(); }, 120);
         if (window.ResizeObserver) {
             const roTarget = document.querySelector('.dash') || document.getElementById('content-area');
             if (roTarget) {
@@ -1900,7 +2309,9 @@ const Dashboard = {
             return;
         }
 
-        grid.innerHTML = vendedores.map(([name, d], index) => {
+        const showAll = this._rankState.vendedor;
+        const visible = vendedores.slice(0, showAll ? DASH_CARDS_MAX : DASH_CARDS_TOP);
+        grid.innerHTML = visible.map(([name, d], index) => {
             const pct = totalMonto > 0 ? ((d.monto / totalMonto) * 100).toFixed(1) : '0';
             const ctPct = d.monto > 0 ? (d.contado / d.monto) * 100 : 0;
             const crPct = d.monto > 0 ? (d.credito / d.monto) * 100 : 0;
@@ -1908,7 +2319,7 @@ const Dashboard = {
             const avatarColors = ['#7c3aed', '#8b5cf6', '#a78bfa', '#6366f1', '#9333ea', '#3b82f6', '#06b6d4', '#10b981', '#f59e0b', '#ec4899'];
             const avatarColor = avatarColors[index % avatarColors.length];
             const initials = name.split(' ').map(w => w[0]).slice(0, 2).join('').toUpperCase() || name.substring(0, 2).toUpperCase();
-            return `<div class="dash-vendedor-card" data-vendedor="${this._escapeAttr(name)}" style="${index >= 5 && !this._rankState.vendedor ? 'display:none;' : ''}">
+            return `<div class="dash-vendedor-card" data-vendedor="${this._escapeAttr(name)}">
                 <div class="dash-vendedor-rank">${medal}</div>
                 <div class="dash-vendedor-card-inner">
                     <div class="dash-vendedor-card-top">
@@ -1937,11 +2348,15 @@ const Dashboard = {
                     </div>
                 </div>
             </div>`;
-        }).join('');
+        }).join('') + this._rankMoreHint(vendedores.length, visible.length);
 
-        grid.querySelectorAll('[data-vendedor]').forEach(card => {
-            card.addEventListener('click', () => this.showVendedorDetailModal(card.dataset.vendedor));
-        });
+        if (!grid.dataset.cardBound) {
+            grid.dataset.cardBound = '1';
+            grid.addEventListener('click', e => {
+                const card = e.target.closest('[data-vendedor]');
+                if (card) this.showVendedorDetailModal(card.dataset.vendedor);
+            });
+        }
 
         const topVendedores = vendedores.slice(0, 10);
         if (this.charts.vendedor) {
@@ -1972,14 +2387,16 @@ const Dashboard = {
             return;
         }
 
-        grid.innerHTML = zonas.map(([name, d], index) => {
+        const showAll = this._rankState.zona;
+        const visible = zonas.slice(0, showAll ? DASH_CARDS_MAX : DASH_CARDS_TOP);
+        grid.innerHTML = visible.map(([name, d], index) => {
             const pct = totalMonto > 0 ? ((d.monto / totalMonto) * 100).toFixed(1) : '0';
             const ctPct = d.monto > 0 ? (d.contado / d.monto) * 100 : 0;
             const crPct = d.monto > 0 ? (d.credito / d.monto) * 100 : 0;
             const medal = index < 3 ? ['🥇', '🥈', '🥉'][index] : `<span class="dash-rank-num">${index + 1}</span>`;
             const zonaColors = ['#0891b2', '#0ea5e9', '#06b6d4', '#0284c7', '#2563eb', '#6366f1', '#7c3aed', '#0d9488', '#059669', '#d946ef'];
             const zonaColor = zonaColors[index % zonaColors.length];
-            return `<div class="dash-zona-card" data-zona="${this._escapeAttr(name)}" style="${index >= 5 && !this._rankState.zona ? 'display:none;' : ''}">
+            return `<div class="dash-zona-card" data-zona="${this._escapeAttr(name)}">
                 <div class="dash-zona-card-inner">
                     <div class="dash-zona-card-top">
                         <div class="dash-zona-icon-wrap"><span class="dash-rank-medal">${medal}</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:${zonaColor};"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg></div>
@@ -2005,11 +2422,15 @@ const Dashboard = {
                     </div>
                 </div>
             </div>`;
-        }).join('');
+        }).join('') + this._rankMoreHint(zonas.length, visible.length);
 
-        grid.querySelectorAll('[data-zona]').forEach(card => {
-            card.addEventListener('click', () => this.showZonaDetailModal(card.dataset.zona));
-        });
+        if (!grid.dataset.cardBound) {
+            grid.dataset.cardBound = '1';
+            grid.addEventListener('click', e => {
+                const card = e.target.closest('[data-zona]');
+                if (card) this.showZonaDetailModal(card.dataset.zona);
+            });
+        }
 
         const topZonas = zonas.slice(0, 10);
         if (this.charts.zona) {
@@ -2037,13 +2458,14 @@ const Dashboard = {
         }
         const colors = ['#7c3aed', '#8b5cf6', '#a78bfa', '#6366f1', '#9333ea', '#3b82f6', '#06b6d4', '#10b981', '#f59e0b', '#ec4899'];
         const showAll = this._rankState[dimKey];
-        grid.innerHTML = rows.map(([name, d], index) => {
+        const visible = rows.slice(0, showAll ? DASH_CARDS_MAX : DASH_CARDS_TOP);
+        grid.innerHTML = visible.map(([name, d], index) => {
             const pct = totalMonto > 0 ? ((d.monto / totalMonto) * 100).toFixed(1) : '0';
             const ctPct = d.monto > 0 ? (d.contado / d.monto) * 100 : 0;
             const crPct = d.monto > 0 ? (d.credito / d.monto) * 100 : 0;
             const medal = index < 3 ? ['🥇', '🥈', '🥉'][index] : `<span class="dash-rank-num">${index + 1}</span>`;
             const color = colors[index % colors.length];
-            return `<div class="dash-zona-card" data-dim-key="${dimKey}" data-dim-value="${this._escapeAttr(name)}" style="${index >= 5 && !showAll ? 'display:none;' : ''}">
+            return `<div class="dash-zona-card" data-dim-key="${dimKey}" data-dim-value="${this._escapeAttr(name)}">
                 <div class="dash-zona-card-inner">
                     <div class="dash-zona-card-top">
                         <div class="dash-zona-icon-wrap"><span class="dash-rank-medal">${medal}</span><span class="dash-dim-dot" style="background:${color};"></span></div>
@@ -2065,17 +2487,29 @@ const Dashboard = {
                     </div>
                 </div>
             </div>`;
-        }).join('');
-        grid.querySelectorAll('[data-dim-key]').forEach(card => {
-            card.addEventListener('click', () => this.showDimValueDetail(card.dataset.dimKey, card.dataset.dimValue));
-        });
+        }).join('') + this._rankMoreHint(rows.length, visible.length);
+
+        if (!grid.dataset.dimBound) {
+            grid.dataset.dimBound = '1';
+            grid.addEventListener('click', e => {
+                const card = e.target.closest('[data-dim-key]');
+                if (card) this.showDimValueDetail(card.dataset.dimKey, card.dataset.dimValue);
+            });
+        }
+    },
+
+    _rankMoreHint(total, shown) {
+        if (total <= shown) return '';
+        return '<div class="dash-rank-more" style="grid-column:1/-1;font-size:0.78rem;font-weight:600;color:#64748b;padding:0.25rem 0.1rem;">Mostrando ' + shown + ' de ' + total + (shown >= DASH_CARDS_MAX ? '' : ' · usa “Ver todos”') + '</div>';
     },
 
     showDimValueDetail(dimKey, value) {
         const labels = { cliente: 'Cliente', empresa: 'Empresa', municipio: 'Municipio' };
-        const base = this._activeRecords || this.records;
-        const filtered = base.filter(r => this._dimRecordValue(r, dimKey) === value);
-        this._renderDetailModal(filtered, (labels[dimKey] || dimKey) + ': ' + value, '#7c3aed');
+        this._ensureRecords().then(() => {
+            const base = this._activeRecords && this._activeRecords.length ? this._activeRecords : this.records;
+            const filtered = base.filter(r => this._dimRecordValue(r, dimKey) === value);
+            this._renderDetailModal(filtered, (labels[dimKey] || dimKey) + ': ' + value, '#7c3aed');
+        });
     },
 
     /* ── Acumulado por Vendedor (pie chart interactivo) ── */
@@ -2351,32 +2785,36 @@ const Dashboard = {
 
     /* ── Detail modal: Vendedor ── */
     showVendedorDetailModal(vendedorName) {
-        const filtered = this._applyDimFilters(this.records).filter(r => {
-            const v = (r.vendedor || '').trim();
-            return v && (v === vendedorName || (v === 'Sin vendedor' && vendedorName === 'Sin vendedor'));
+        this._ensureRecords().then(() => {
+            const filtered = this._applyDimFilters(this.records).filter(r => {
+                const v = (r.vendedor || '').trim() || 'Sin vendedor';
+                return v === vendedorName;
+            });
+            this._renderDetailModal(filtered, 'Vendedor: ' + vendedorName, '#6d28d9');
         });
-        this._renderDetailModal(filtered, 'Vendedor: ' + vendedorName, '#6d28d9');
     },
 
     /* ── Detail modal: Zona ── */
     showZonaDetailModal(zonaName) {
-        const filtered = this._applyDimFilters(this.records).filter(r => {
-            const z = (r.departamento || r.zona || '').trim();
-            return z && (z === zonaName || (z === 'Sin departamento' && zonaName === 'Sin departamento'));
+        this._ensureRecords().then(() => {
+            const filtered = this._applyDimFilters(this.records).filter(r => {
+                const z = (r.departamento || r.zona || '').trim() || 'Sin departamento';
+                return z === zonaName;
+            });
+            this._renderDetailModal(filtered, 'Departamento: ' + zonaName, '#0369a1');
         });
-        this._renderDetailModal(filtered, 'Departamento: ' + zonaName, '#0369a1');
     },
 
     /* ── Detail modal: Vendedor×Zona ── */
     showVendedorZonaDetailModal(vendedorName, zonaName) {
-        const filtered = this._applyDimFilters(this.records).filter(r => {
-            const v = (r.vendedor || '').trim();
-            const z = (r.departamento || r.zona || '').trim();
-            const matchV = v === vendedorName || (v === '' && vendedorName === 'Sin vendedor');
-            const matchZ = z === zonaName || (z === '' && zonaName === 'Sin departamento');
-            return matchV && matchZ;
+        this._ensureRecords().then(() => {
+            const filtered = this._applyDimFilters(this.records).filter(r => {
+                const v = (r.vendedor || '').trim() || 'Sin vendedor';
+                const z = (r.departamento || r.zona || '').trim() || 'Sin departamento';
+                return v === vendedorName && z === zonaName;
+            });
+            this._renderDetailModal(filtered, vendedorName + ' · ' + zonaName, '#7c3aed');
         });
-        this._renderDetailModal(filtered, vendedorName + ' · ' + zonaName, '#7c3aed');
     },
 
     /* ── Carrier stats ── */
@@ -2459,7 +2897,8 @@ const Dashboard = {
         }
 
         const bestKey = [...days].sort((a, b) => b[1].total - a[1].total)[0]?.[0];
-        container.innerHTML = days.map(([key, d]) => {
+        const visibleDays = days.slice(0, DASH_DAY_CARDS_MAX);
+        container.innerHTML = visibleDays.map(([key, d]) => {
             const ctPct = d.total > 0 ? (d.contado / d.total) * 100 : 0;
             const crPct = d.total > 0 ? (d.credito / d.total) * 100 : 0;
             const isBest = key === bestKey && days.length > 1;
@@ -2493,48 +2932,83 @@ const Dashboard = {
                     </div>
                 </div>
             </div>`;
-        }).join('');
+        }).join('') + (days.length > visibleDays.length ? '<div class="dash-rank-more" style="grid-column:1/-1;font-size:0.78rem;font-weight:600;color:#64748b;padding:0.25rem 0.1rem;">Mostrando los últimos ' + visibleDays.length + ' días de ' + days.length + '</div>' : '');
     },
 
     /* ── Detail Modal for KPI cards ── */
     showDetailModal(type) {
-        let filtered = [];
-        let title = '';
-        let color = '';
+        this._ensureRecords().then(() => {
+            let filtered = [];
+            let title = '';
+            let color = '';
 
-        this._applyDimFilters(this.records).forEach(r => {
-            const cond = (r.condicionPago || '').toLowerCase().trim();
-            const ent = (r.entrega || '').toUpperCase().trim();
+            this._applyDimFilters(this.records).forEach(r => {
+                const cond = (r.condicionPago || '').toLowerCase().trim();
 
-            let match = false;
-            if (type === 'total') { match = true; title = 'Total Ventas'; color = '#7c3aed'; }
-            else if (type === 'contado') { match = (cond === 'contado'); title = 'Contado'; color = '#047857'; }
-            else if (type === 'credito') { match = (cond === 'credito' || cond === 'crédito'); title = 'Crédito'; color = '#b45309'; }
-            else if (type === 'dalse') { match = ((r.empresa || '').toUpperCase().trim() === 'DALSE'); title = 'Dalse'; color = '#0e7490'; }
+                let match = false;
+                if (type === 'total') { match = true; title = 'Total Ventas'; color = '#7c3aed'; }
+                else if (type === 'contado') { match = (cond === 'contado'); title = 'Contado'; color = '#047857'; }
+                else if (type === 'credito') { match = (cond === 'credito' || cond === 'crédito'); title = 'Crédito'; color = '#b45309'; }
+                else if (type === 'dalse') { match = ((r.empresa || '').toUpperCase().trim() === 'DALSE'); title = 'Dalse'; color = '#0e7490'; }
 
-            if (match) filtered.push(r);
+                if (match) filtered.push(r);
+            });
+
+            this._renderDetailModal(filtered, title, color);
         });
-
-        this._renderDetailModal(filtered, title, color);
     },
 
     /* ── Detail Modal: Incede ── */
     showIncedeDetailModal() {
-        const filtered = this._applyDimFilters(this.records).filter(r => (r.empresa || '').toUpperCase().trim() === 'INCEDE');
-        this._renderDetailModal(filtered, 'Incede', '#be123c');
+        this._ensureRecords().then(() => {
+            const filtered = this._applyDimFilters(this.records).filter(r => (r.empresa || '').toUpperCase().trim() === 'INCEDE');
+            this._renderDetailModal(filtered, 'Incede', '#be123c');
+        });
     },
 
     /* ── Detail Modal for carrier bars ── */
     showCarrierDetailModal(carrierName) {
-        const filtered = this._applyDimFilters(this.records).filter(r => (r.entrega || '').toUpperCase().trim() === carrierName);
-        const title = carrierName;
-        const colors = { DALSE: '#8b5cf6', INTERLOGISTIC: '#3b82f6', XPRESS: '#ef4444', INCEDE: '#f59e0b' };
-        const color = colors[carrierName] || '#6b7280';
-        this._renderDetailModal(filtered, title, color);
+        this._ensureRecords().then(() => {
+            const target = String(carrierName || '').toUpperCase().trim();
+            const filtered = this._applyDimFilters(this.records).filter(r => {
+                const v = (r.entrega || '').toUpperCase().trim();
+                if (target === 'SIN ASIGNAR') return v === '';
+                return v === target;
+            });
+            const colors = { DALSE: '#8b5cf6', INTERLOGISTIC: '#3b82f6', XPRESS: '#ef4444', INCEDE: '#f59e0b' };
+            const color = colors[target] || '#6b7280';
+            const title = target === 'SIN ASIGNAR' ? 'Sin asignar' : carrierName;
+            this._renderDetailModal(filtered, title, color, { allowEntregaEdit: true });
+        });
+    },
+
+    /* Tras reasignar 'entrega' desde el modal, mueve los montos en el resumen
+       en memoria para que las tarjetas y la gráfica se actualicen sin recargar. */
+    _applyEntregaToSummary(affected, to) {
+        const cur = this._summary && this._summary.cur;
+        if (!cur || !cur.stats) return;
+        const key = (v) => v || 'SIN ASIGNAR';
+        (affected || []).forEach(a => {
+            const from = key(a.from);
+            const toK = key(to);
+            if (from === toK) return;
+            if (!cur.dims) cur.dims = {};
+            if (!cur.dims.carrier) cur.dims.carrier = {};
+            const dims = cur.dims.carrier;
+            if (!dims[from]) dims[from] = { monto: 0, count: 0, contado: 0, credito: 0 };
+            dims[from].monto -= a.monto;
+            if (!a.isNc) dims[from].count = Math.max(0, dims[from].count - 1);
+            if (!dims[toK]) dims[toK] = { monto: 0, count: 0, contado: 0, credito: 0 };
+            dims[toK].monto += a.monto;
+            if (!a.isNc) dims[toK].count += 1;
+            if (dims[from].monto <= 0.005 && dims[from].count === 0) delete dims[from];
+        });
     },
 
     /* ── Shared modal renderer (enhanced) ── */
-    _renderDetailModal(filtered, title, color) {
+    _renderDetailModal(filtered, title, color, opts) {
+        const options = opts || {};
+        const canEditEntrega = options.allowEntregaEdit === true && !!(window.permissions && window.permissions.canEdit) && !(window.permissions && window.permissions.readOnly);
         const esc = (s) => sanitizeHTML(String((s || s === 0) ? s : ''));
 
         const formatDt = (d) => {
@@ -2596,11 +3070,19 @@ const Dashboard = {
                 <svg class="dash-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
                 <input type="text" class="dash-search-input" placeholder="Buscar por cliente, guía o empresa..." aria-label="Buscar registros">
             </div>
-            <div class="dash-detail-modal-body">
+            <div class="dash-detail-modal-body" style="min-height:180px;">
+                ${canEditEntrega ? `<div class="dash-assign-bar">
+                    <label class="dash-assign-check"><input type="checkbox" data-assign-all> <span>Todos</span></label>
+                    <input type="text" class="dash-assign-input" list="dash-assign-suggestions" placeholder="Entregador (ej. XPRESS)…">
+                    <datalist id="dash-assign-suggestions">${['DALSE', 'INTERLOGISTIC', 'XPRESS', 'INCEDE'].map(v => `<option value="${v}">`).join('')}</datalist>
+                    <button type="button" class="dash-assign-apply" data-assign-apply disabled>Asignar seleccionados</button>
+                    <span class="dash-assign-count" data-assign-count>0 seleccionados</span>
+                </div>` : ''}
                 <div class="dash-detail-table-wrap">
                     <table class="dash-detail-table">
                         <thead>
                             <tr>
+                                ${canEditEntrega ? '<th class="dash-th-check"><input type="checkbox" data-assign-all-top></th>' : ''}
                                 <th class="sortable" data-key="guia">Guía <span class="sort-arrow"></span></th>
                                 <th class="sortable" data-key="empresa">Empresa <span class="sort-arrow"></span></th>
                                 <th class="sortable" data-key="fecha">Fecha <span class="sort-arrow"></span></th>
@@ -2638,6 +3120,8 @@ const Dashboard = {
         let sortKey = 'fecha';
         let sortDir = -1;
         let searchTerm = '';
+        let rowLimit = 80;
+        const ROW_PAGE = 120;
 
         const renderRows = () => {
             let data = [...filtered];
@@ -2676,36 +3160,46 @@ const Dashboard = {
                 return 0;
             });
 
+            /* Filas por tandas: en un rango largo cada fila trae su bloque de
+               detalle y pintar 300 de golpe tardaba ~1s dejando el modal vacío. */
+            const rowsToRender = data.slice(0, rowLimit);
+
             const tbody = modal.querySelector('tbody');
             if (!data.length) {
-                tbody.innerHTML = '<tr><td colspan="7" class="dash-detail-empty">No se encontraron registros</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="7" class="dash-detail-empty" style="padding:28px;font-size:0.95rem;">Sin registros para «' + esc(title) + '» en este rango</td></tr>';
                 modal.querySelector('.dash-detail-modal-title p').textContent = `0 registros · ${dateRange}`;
                 return;
             }
 
             const shown = data.length;
             const totalCount = filtered.length;
-            const countText = shown < totalCount
+            const countText = (shown < totalCount
                 ? `${shown} de ${totalCount} registros · ${dateRange}`
-                : `${totalCount} registro${totalCount !== 1 ? 's' : ''} · ${dateRange}`;
+                : `${totalCount} registro${totalCount !== 1 ? 's' : ''} · ${dateRange}`) +
+                (shown > rowsToRender.length ? ` · viendo ${rowsToRender.length}` : '');
             modal.querySelector('.dash-detail-modal-title p').textContent = countText;
 
-            tbody.innerHTML = data.map(r => {
+            tbody.innerHTML = rowsToRender.map(r => {
                 const cond = (r.condicionPago || '').toLowerCase().trim();
                 const isContado = cond === 'contado';
                 const badgeCls = isContado ? 'dash-badge-contado' : (cond === 'credito' || cond === 'crédito' ? 'dash-badge-credito' : 'dash-badge-default');
                 const condLabel = isContado ? 'Contado' : (cond === 'credito' || cond === 'crédito' ? 'Crédito' : (r.condicionPago || '—'));
+                const entregaCell = canEditEntrega
+                    ? `<td class="dash-editable-entrega" data-edit-entrega="${esc(r.id)}" title="Clic para asignar entregador"><span class="dash-badge-ent">${esc(r.entrega || 'Sin asignar')}</span></td>`
+                    : `<td><span class="dash-badge-ent">${esc(r.entrega || '—')}</span></td>`;
+                const checkCell = canEditEntrega ? `<td class="dash-td-check"><input type="checkbox" data-assign-row="${esc(r.id)}"></td>` : '';
                 return `<tr class="dash-row-expandable" data-id="${esc(r.id)}">
+                    ${checkCell}
                     <td>${esc(r.guia || '—')}</td>
                     <td><span class="dash-badge-empresa">${esc(r.empresa || '—')}</span></td>
                     <td>${formatDt(r.fecha)}</td>
                     <td>${esc(r.cliente || '—')}</td>
                     <td class="dash-modal-amount">${this.formatMoney(signedAmount(r, 'venta'))}</td>
                     <td><span class="dash-badge-cond ${badgeCls}">${esc(condLabel)}</span></td>
-                    <td><span class="dash-badge-ent">${esc(r.entrega || '—')}</span></td>
+                    ${entregaCell}
                 </tr>
                 <tr class="dash-row-detail" data-parent="${esc(r.id)}" style="display:none;">
-                    <td colspan="7">
+                    <td colspan="8">
                         <div class="dash-detail-inner">
                             <div class="dash-detail-grid">
                                 ${r.direccion ? `<div class="dash-detail-field"><span class="dash-detail-label">Dirección</span><span class="dash-detail-value">${esc(r.direccion)}</span></div>` : ''}
@@ -2723,10 +3217,27 @@ const Dashboard = {
                         </div>
                     </td>
                 </tr>`;
-            }).join('');
+            }).join('') + (data.length > rowsToRender.length
+                ? `<tr><td colspan="${canEditEntrega ? 8 : 7}" style="padding:14px;text-align:center;"><button type="button" class="btn btn-secondary" data-more-rows>Mostrar ${Math.min(ROW_PAGE, data.length - rowsToRender.length)} más (quedan ${data.length - rowsToRender.length} de ${data.length})</button></td></tr>`
+                : '');
 
-            tbody.querySelectorAll('.dash-row-expandable').forEach(row => {
-                row.addEventListener('click', () => {
+            /* Delegación: un listener para toda la tabla, no uno por fila. */
+            if (!tbody.dataset.bound) {
+                tbody.dataset.bound = '1';
+                tbody.addEventListener('click', e => {
+                    if (e.target.closest('[data-more-rows]')) {
+                        rowLimit += ROW_PAGE;
+                        safeRenderRows();
+                        return;
+                    }
+                    if (e.target.closest('[data-assign-row]')) return;
+                    const editCell = e.target.closest('[data-edit-entrega]');
+                    if (editCell) {
+                        startEntregaEdit(editCell);
+                        return;
+                    }
+                    const row = e.target.closest('.dash-row-expandable');
+                    if (!row) return;
                     const id = row.dataset.id;
                     const detailRow = tbody.querySelector(`.dash-row-detail[data-parent="${id}"]`);
                     if (!detailRow) return;
@@ -2738,14 +3249,156 @@ const Dashboard = {
                         row.classList.add('expanded');
                     }
                 });
-            });
+                tbody.addEventListener('change', e => {
+                    if (e.target.closest('[data-assign-row]')) updateAssignCount();
+                });
+            }
+            if (canEditEntrega) updateAssignCount();
         };
 
-        renderRows();
+        /* ── Asignación de entregador (individual y masiva) ── */
+        const selectedAssign = new Set();
+        const rowIdsInView = () => [...modal.querySelectorAll('[data-assign-row]')].map(cb => cb.dataset.assignRow);
+        const updateAssignCount = () => {
+            const countEl = modal.querySelector('[data-assign-count]');
+            const applyBtn = modal.querySelector('[data-assign-apply]');
+            const allCbs = [...modal.querySelectorAll('[data-assign-row]')];
+            allCbs.forEach(cb => { cb.checked = selectedAssign.has(cb.dataset.assignRow); });
+            const allBoxes = [...modal.querySelectorAll('[data-assign-all], [data-assign-all-top]')];
+            allBoxes.forEach(b => { b.checked = allCbs.length > 0 && allCbs.every(cb => selectedAssign.has(cb.dataset.assignRow)); });
+            if (countEl) countEl.textContent = selectedAssign.size + ' seleccionado' + (selectedAssign.size === 1 ? '' : 's');
+            if (applyBtn) applyBtn.disabled = selectedAssign.size === 0;
+        };
+        const setAllInView = (checked) => {
+            (filtered || []).forEach(r => {
+                if (checked) selectedAssign.add(r.id);
+                else selectedAssign.delete(r.id);
+            });
+            updateAssignCount();
+        };
+        if (canEditEntrega) {
+            modal.querySelectorAll('[data-assign-all], [data-assign-all-top]').forEach(box => {
+                box.addEventListener('change', () => setAllInView(box.checked));
+            });
+        }
+        const onAssignRowChange = (e) => {
+            const cb = e.target.closest('[data-assign-row]');
+            if (!cb) return;
+            if (cb.checked) selectedAssign.add(cb.dataset.assignRow);
+            else selectedAssign.delete(cb.dataset.assignRow);
+            updateAssignCount();
+        };
+        modal.querySelector('.dash-detail-modal-body').addEventListener('change', onAssignRowChange);
+
+        const persistEntrega = async (ids, value) => {
+            const db = firebase.firestore();
+            const data = { entrega: value, updatedAt: firebase.firestore.FieldValue.serverTimestamp() };
+            if (ids.length === 1) {
+                await db.collection('interlogic').doc(ids[0]).update(data);
+                return;
+            }
+            for (let i = 0; i < ids.length; i += 400) {
+                const batch = db.batch();
+                ids.slice(i, i + 400).forEach(id => batch.update(db.collection('interlogic').doc(id), data));
+                await batch.commit();
+            }
+        };
+
+        const applyEntrega = async (ids, value) => {
+            const clean = String(value || '').toUpperCase().trim();
+            if (!ids.length) return;
+            const applyBtn = modal.querySelector('[data-assign-apply]');
+            const input = modal.querySelector('.dash-assign-input');
+            if (applyBtn) { applyBtn.disabled = true; applyBtn.textContent = 'Guardando…'; }
+            try {
+                const idSet = new Set(ids);
+                const affected = [];
+                (this.records || []).forEach(r => {
+                    if (idSet.has(r.id)) affected.push({
+                        id: r.id,
+                        from: (r.entrega || '').toUpperCase().trim(),
+                        monto: signedAmount(r, 'venta'),
+                        isNc: r.doc === 'NC'
+                    });
+                });
+                await persistEntrega(ids, clean);
+                filtered.forEach(r => { if (idSet.has(r.id)) r.entrega = clean; });
+                const recMap = {};
+                (this.records || []).forEach(r => { recMap[r.id] = r; });
+                ids.forEach(id => { if (recMap[id]) recMap[id].entrega = clean; });
+                this._applyEntregaToSummary(affected, clean);
+                showToast(ids.length + ' registro' + (ids.length === 1 ? '' : 's') + ' → ' + (clean || 'sin asignar'), 'success');
+                selectedAssign.clear();
+                if (input) input.value = '';
+                safeRenderRows();
+                updateAssignCount();
+                this._scheduleRender();
+            } catch (err) {
+                console.error('[Dashboard] assign entrega error:', err);
+                showToast('No se pudo asignar: ' + (err && err.message ? err.message : err), 'error');
+            } finally {
+                if (applyBtn) { applyBtn.textContent = 'Asignar seleccionados'; applyBtn.disabled = selectedAssign.size === 0; }
+            }
+        };
+
+        const assignApplyBtn = modal.querySelector('[data-assign-apply]');
+        if (assignApplyBtn) {
+            assignApplyBtn.addEventListener('click', () => {
+                const input = modal.querySelector('.dash-assign-input');
+                const value = (input && input.value || '').trim();
+                if (!value) { showToast('Escribe el nombre del entregador', 'warning'); if (input) input.focus(); return; }
+                applyEntrega([...selectedAssign], value);
+            });
+        }
+
+        /* Editor en línea para una sola fila */
+        let editBox = null;
+        const closeEdit = () => { if (editBox) { editBox.remove(); editBox = null; } };
+        const startEntregaEdit = (cell) => {
+            const id = cell.dataset.editEntrega;
+            const rec = filtered.find(r => r.id === id) || (this.records || []).find(r => r.id === id);
+            const current = rec ? (rec.entrega || '') : '';
+            closeEdit();
+            const box = document.createElement('div');
+            box.className = 'dash-entrega-editor';
+            box.innerHTML = `<input type="text" class="dash-entrega-editor-input" list="dash-assign-suggestions" value="${this._escapeAttr(current)}" placeholder="Entregador…">
+                <button type="button" class="dash-entrega-editor-save">✓</button>
+                <button type="button" class="dash-entrega-editor-cancel">✕</button>`;
+            cell.style.position = 'relative';
+            cell.appendChild(box);
+            editBox = box;
+            const input = box.querySelector('input');
+            input.focus(); input.select();
+            const save = () => {
+                const v = input.value.trim().toUpperCase();
+                closeEdit();
+                if (v === String(current).toUpperCase()) return;
+                applyEntrega([id], v);
+            };
+            box.querySelector('.dash-entrega-editor-save').onclick = save;
+            box.querySelector('.dash-entrega-editor-cancel').onclick = closeEdit;
+            input.addEventListener('keydown', e => {
+                if (e.key === 'Enter') { e.preventDefault(); save(); }
+                if (e.key === 'Escape') closeEdit();
+            });
+            input.addEventListener('blur', () => setTimeout(() => { if (editBox === box) closeEdit(); }, 150));
+        };
+
+        /* Si el pintado falla, que se vea el motivo en el propio modal en vez
+           de dejar la tabla vacía. */
+        const safeRenderRows = () => {
+            try { renderRows(); } catch (err) {
+                console.error('[Dashboard] detail rows error:', err);
+                const tb = modal.querySelector('tbody');
+                if (tb) tb.innerHTML = '<tr><td colspan="7" class="dash-detail-empty" style="padding:24px;">No se pudieron mostrar las filas: ' + esc(err && err.message ? err.message : String(err)) + '</td></tr>';
+            }
+        };
+        safeRenderRows();
 
         modal.querySelector('.dash-search-input').addEventListener('input', (e) => {
             searchTerm = e.target.value;
-            renderRows();
+            rowLimit = 80;
+            safeRenderRows();
         });
 
         modal.querySelectorAll('.sortable').forEach(th => {
@@ -2759,7 +3412,7 @@ const Dashboard = {
                 }
                 modal.querySelectorAll('.sortable').forEach(s => s.classList.remove('sorted-asc', 'sorted-desc'));
                 th.classList.add(sortDir === 1 ? 'sorted-asc' : 'sorted-desc');
-                renderRows();
+                safeRenderRows();
             });
         });
 
@@ -2942,26 +3595,23 @@ const Dashboard = {
         }
     },
 
+    /* Un solo Intl.NumberFormat reutilizado: toLocaleString con opciones crea
+       un formateador nuevo en cada llamada (era el mayor costo del render). */
+    _numFmt: null,
+    _fmt() {
+        if (!this._numFmt) this._numFmt = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        return this._numFmt;
+    },
     _moneyFull(v) {
         const n = Number(v) || 0;
-        if (n < 0) return '-$' + Math.abs(n).toLocaleString('en-US', {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2
-        });
-        return '$' + n.toLocaleString('en-US', {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2
-        });
+        return (n < 0 ? '-$' : '$') + this._fmt().format(Math.abs(n));
     },
     formatMoney(amount) {
         return this._moneyFull(amount);
     },
 
     formatNumber(num) {
-        return (Number(num) || 0).toLocaleString('en-US', {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2
-        });
+        return this._fmt().format(Number(num) || 0);
     },
 
     /* ── Helpers: ajustar tipografía de KPI si el monto es largo ── */
@@ -2984,6 +3634,9 @@ const Dashboard = {
     destroy() {
         this._renderToken = null;
         this._prevRequestKey = null;
+        clearTimeout(this._rangeDebounce);
+        this._rangeDebounce = null;
+        showFullLoadOverlay(false);
         clearTimeout(this._renderTimer);
         this._renderTimer = null;
         this._renderPending = false;

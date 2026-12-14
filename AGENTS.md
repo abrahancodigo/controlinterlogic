@@ -9,7 +9,7 @@
 **Entender el flujo antes de tocar. Verificar que no se rompe despues.**
 
 1. Antes de editar, abre `public/index.html` y revisa el orden de carga de los `<script>`
-   (lineas ~376-421). Ahi se ve que depende de que.
+   (lineas ~383-432). Ahi se ve que depende de que.
 2. Toca **solo lo minimo necesario**. No refactorices, renombres ni reformatees codigo
    que funciona.
 3. Antes de entregar, corre `node verify.js` (ver "Verificacion obligatoria").
@@ -30,21 +30,22 @@ Orden de carga relevante (index.html):
 ```
 theme.js -> init.js (no defer) -> utils.js -> access.js -> modules.js
   -> shared/components.js -> dashboard.js -> app.js
-  -> auth.js (no defer) -> users.js -> settings.js -> deliveries.js
+  -> auth.js (no defer) -> login3d.js (no defer)
+  -> users.js -> settings.js -> deliveries.js
   -> interlogic/core -> render -> filters -> crud -> excel -> routes -> index
-  -> entregas -> problemas -> clientes -> kpi -> asistencia
+  -> entregas -> problemas -> clientes -> compras -> kpi -> asistencia
   -> flota/core -> vehicles -> maintenance -> orders -> index
   -> tarimas -> ivette -> ux_redesign
 ```
 
-`init.js` y `auth.js` se cargan **sin** `defer`; el resto (incluido `theme.js`) con
-`defer`. No reordenes ni quites `defer` sin entender la dependencia.
+`init.js`, `auth.js` y `login3d.js` se cargan **sin** `defer`; el resto (incluido
+`theme.js`) con `defer`. No reordenes ni quites `defer` sin entender la dependencia.
 
 ## Modulos
 
-Los 13 modulos del nav (`data-module`): `dashboard`, `interlogic`, `entregas`,
-`tarimas`, `ivette`, `problemas`, `clientes`, `flota`, `deliveries`, `kpi`,
-`asistencia`, `settings`, `users`.
+Los 14 modulos del nav (`data-module`): `dashboard`, `interlogic`, `entregas`,
+`tarimas`, `ivette`, `problemas`, `clientes`, `compras`, `flota`, `deliveries`,
+`kpi`, `asistencia`, `settings`, `users`.
 
 - `entregas` es un **reporte sobre la coleccion `interlogic`**; `deliveries` es
   **Entrega de Muebles** (otra cosa). No los confundas.

@@ -74,7 +74,7 @@ const Auth = {
 
     initParallax() {
         const screen = document.getElementById('login-screen');
-        if (!screen || window.innerWidth < 768) return; // skip on mobile
+        if (!screen || window.innerWidth <= 768) return; // skip on mobile
 
         const orbsWrap = document.querySelector('.auth-orbs');
         const container = document.querySelector('.auth-container');

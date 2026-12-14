@@ -1,0 +1,45 @@
+/* ===================================
+   Transicion suave al cambiar de modulo
+   .mod-enter lo dispara app.js en #content-area; data-mod-dir marca la
+   direccion segun el orden del nav (siguiente = derecha, anterior = izquierda).
+   =================================== */
+
+#content-area.mod-enter {
+    animation: modEnter 0.28s ease both;
+}
+
+#content-area.mod-enter[data-mod-dir="fwd"] {
+    animation-name: modEnterFwd;
+}
+
+#content-area.mod-enter[data-mod-dir="back"] {
+    animation-name: modEnterBack;
+}
+
+@keyframes modEnter {
+    from { opacity: 0; transform: translateY(6px); }
+    to   { opacity: 1; transform: none; }
+}
+
+@keyframes modEnterFwd {
+    from { opacity: 0; transform: translate3d(12px, 4px, 0); }
+    to   { opacity: 1; transform: none; }
+}
+
+@keyframes modEnterBack {
+    from { opacity: 0; transform: translate3d(-12px, 4px, 0); }
+    to   { opacity: 1; transform: none; }
+}
+
+@keyframes modFadeOnly {
+    from { opacity: 0; }
+    to   { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #content-area.mod-enter,
+    #content-area.mod-enter[data-mod-dir="fwd"],
+    #content-area.mod-enter[data-mod-dir="back"] {
+        animation: modFadeOnly 0.18s ease both;
+    }
+}

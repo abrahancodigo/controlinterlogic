@@ -56,12 +56,12 @@ const InterlogicCRUD = {
         let all;
         if (scope) {
             // Evita dos operadores `in` en una misma consulta.
-            const ccf = await fetchAllChunked(db.collection('interlogic').where('doc', '==', 'CCF').where('entrega', 'in', scope), { chunkSize: 2000 });
-            const ft = await fetchAllChunked(db.collection('interlogic').where('doc', '==', 'FT').where('entrega', 'in', scope), { chunkSize: 2000 });
+            const ccf = await fetchAllChunked(db.collection('interlogic').where('doc', '==', 'CCF').where('entrega', 'in', scope), { chunkSize: 2000, maxRecords: 8000 });
+            const ft = await fetchAllChunked(db.collection('interlogic').where('doc', '==', 'FT').where('entrega', 'in', scope), { chunkSize: 2000, maxRecords: 8000 });
             all = ccf.concat(ft);
         } else {
             const base = db.collection('interlogic').where('doc', 'in', ['CCF', 'FT']);
-            all = await fetchAllChunked(base, { chunkSize: 2000 });
+            all = await fetchAllChunked(base, { chunkSize: 2000, maxRecords: 16000 });
         }
         let recs = all.filter(r =>
             r.anulado !== true &&
@@ -229,6 +229,7 @@ const InterlogicCRUD = {
         try {
             const all = await fetchAllChunked(baseQuery, {
                 chunkSize: 2000,
+                maxRecords: 30000,
                 onProgress: (total, maybeMore) => {
                     const est = maybeMore ? Math.min(total / 50, 95) : 100;
                     showFullLoadOverlay(true, `Descargados ${total.toLocaleString()} registros…`, est);
@@ -236,13 +237,17 @@ const InterlogicCRUD = {
             });
 
             this.records = all;
-            this._truncated = false;
+            this._truncated = all.length >= 30000;
             this._fullMode = true;
             this._ccfCache = {};
 
             if (this.loading) this.loading = false;
             this.applyFilters();
-            showToast('✓ Rango completo cargado (' + all.length.toLocaleString() + ' registros). Modo tiempo real desactivado.', 'success');
+            if (this._truncated) {
+                showToast('⚠ Se cargaron los ' + all.length.toLocaleString() + ' registros más recientes del rango (tope 30,000).', 'warning');
+            } else {
+                showToast('✓ Rango completo cargado (' + all.length.toLocaleString() + ' registros). Modo tiempo real desactivado.', 'success');
+            }
         } catch (err) {
             this.renderLoadError();
             console.error('Error en loadFullRange:', err);

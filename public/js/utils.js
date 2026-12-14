@@ -433,19 +433,35 @@ function signedAmount(record, field) {
  */
 async function fetchAllChunked(baseQuery, options = {}) {
     const chunkSize = options.chunkSize || 2000;
+    const maxRetries = options.maxRetries != null ? options.maxRetries : 3;
     let all = [];
     let cursor = null;
     for (;;) {
         let q = baseQuery.limit(chunkSize);
         if (cursor) q = q.startAfter(cursor);
-        const snap = await q.get();
+        let snap = null;
+        let lastErr = null;
+        for (let attempt = 0; attempt <= maxRetries; attempt++) {
+            try {
+                snap = await q.get();
+                lastErr = null;
+                break;
+            } catch (err) {
+                lastErr = err;
+                if (attempt < maxRetries) {
+                    await new Promise(r => setTimeout(r, 400 * Math.pow(2, attempt)));
+                }
+            }
+        }
+        if (!snap) throw lastErr;
         const batch = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-        all = all.concat(batch);
+        all.push.apply(all, batch);
         if (options.onProgress) options.onProgress(all.length, snap.size === chunkSize);
         if (snap.size < chunkSize) break;
         cursor = snap.docs[snap.docs.length - 1];
         if (options.maxRecords && all.length >= options.maxRecords) break;
     }
+    if (options.maxRecords && all.length > options.maxRecords) all.length = options.maxRecords;
     return all;
 }
 
