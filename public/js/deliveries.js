@@ -79,7 +79,18 @@ const Deliveries = {
                         </div>
                         
                         <div class="form-group">
-                            <label for="delivery-image">Imagen (opcional)</label>
+                            <label for="delivery-foto">Fotos del mueble (opcional)</label>
+                            <input type="file" id="delivery-foto" accept="image/*" multiple style="padding: 0.5rem;">
+                            <div id="delivery-foto-list" style="display: flex; gap: 0.5rem; overflow-x: auto; padding: 0.4rem 0; margin-top: 0.25rem;"></div>
+                            <div id="delivery-foto-library" style="display: none; margin-top: 0.75rem;">
+                                <span style="display: block; font-size: 0.8rem; color: #374151; font-weight: 600;">O elige una foto guardada:</span>
+                                <div id="delivery-foto-library-list" style="display: flex; gap: 0.5rem; overflow-x: auto; padding: 0.4rem 0; margin-top: 0.25rem;"></div>
+                            </div>
+                            <small style="color: #6b7280; display: block; margin-top: 0.25rem;">Formatos: JPG, PNG, WebP. Máximo 5MB. Toca una foto para elegir la que se imprime en el documento.</small>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="delivery-image">Documento firmado (opcional)</label>
                             <input type="file" id="delivery-image" accept="image/*" style="padding: 0.5rem;">
                             <div id="delivery-image-preview" style="display: none; margin-top: 0.75rem; text-align: center;">
                                 <img id="delivery-image-preview-img" src="" alt="Vista previa" style="max-height: 180px; max-width: 100%; border-radius: 0.5rem; border: 1px solid #e5e7eb;">
@@ -88,7 +99,11 @@ const Deliveries = {
                                     <button type="button" id="btn-clear-delivery-image" class="btn btn-sm btn-danger" style="padding: 0.2rem 0.5rem; font-size: 0.75rem;">Quitar</button>
                                 </div>
                             </div>
-                            <small style="color: #6b7280; display: block; margin-top: 0.25rem;">Formatos: JPG, PNG, WebP. Máximo 5MB.</small>
+                            <div id="delivery-image-library" style="display: none; margin-top: 0.75rem;">
+                                <span style="display: block; font-size: 0.8rem; color: #374151; font-weight: 600;">O elige un documento guardado:</span>
+                                <div id="delivery-image-library-list" style="display: flex; gap: 0.5rem; overflow-x: auto; padding: 0.4rem 0; margin-top: 0.25rem;"></div>
+                            </div>
+                            <small style="color: #6b7280; display: block; margin-top: 0.25rem;">Formatos: JPG, PNG, WebP. Máximo 5MB. No se imprime.</small>
                         </div>
                         
                         <div style="display: flex; gap: 1rem; margin-top: 2rem; flex-wrap: wrap;">
@@ -161,20 +176,31 @@ const Deliveries = {
                 form.addEventListener('submit', (e) => this.handleSubmit(e));
             }
 
+            this._newImageSelection = null;
             const newImageInput = document.getElementById('delivery-image');
             if (newImageInput) {
                 newImageInput.addEventListener('change', () => {
+                    this._newImageSelection = null;
                     const file = newImageInput.files && newImageInput.files[0];
                     this.showImagePreview(file, 'delivery-image-preview-img', 'delivery-image-preview', 'delivery-image-preview-name');
+                    this.renderImageLibrary('delivery-image-library-list', 'delivery-image-library', null, null);
                 });
             }
             const btnClearImage = document.getElementById('btn-clear-delivery-image');
             if (btnClearImage) {
                 btnClearImage.addEventListener('click', () => {
                     if (newImageInput) newImageInput.value = '';
+                    this._newImageSelection = null;
                     this.hideImagePreview('delivery-image-preview');
+                    this.renderImageLibrary('delivery-image-library-list', 'delivery-image-library', null, null);
                 });
             }
+            this.bindImageLibrary('delivery-image-library-list', (photo) => {
+                this._newImageSelection = photo;
+                if (newImageInput) newImageInput.value = '';
+                this.showImagePreviewUrl(photo.imageUrl, photo.folio ? `Documento guardado · Folio ${photo.folio}` : 'Documento guardado', 'delivery-image-preview-img', 'delivery-image-preview', 'delivery-image-preview-name');
+                this.renderImageLibrary('delivery-image-library-list', 'delivery-image-library', null, photo.imageUrl);
+            });
 
             // Setup register and print button
             const regPrintBtn = document.getElementById('btn-registrar-imprimir');
@@ -185,6 +211,17 @@ const Deliveries = {
 
         // Load deliveries (for all users)
         await this.loadDeliveries();
+        if (canCreate) {
+            this.initFotoCollection('new', {
+                listId: 'delivery-foto-list',
+                inputId: 'delivery-foto',
+                libraryListId: 'delivery-foto-library-list',
+                libraryContainerId: 'delivery-foto-library',
+                excludeDeliveryId: null,
+                existing: []
+            });
+            this.renderImageLibrary('delivery-image-library-list', 'delivery-image-library', null, this._newImageSelection ? this._newImageSelection.imageUrl : null);
+        }
     },
 
     // Generate folio atomically using config/counters (same logic as desktop handleSubmit)
@@ -321,35 +358,44 @@ const Deliveries = {
                 updatedAt: firebase.firestore.FieldValue.serverTimestamp()
             };
 
-            // Handle image upload if present
-            const imageInput = document.getElementById('delivery-image');
-            if (imageInput && imageInput.files && imageInput.files[0]) {
-                const file = await this.compressImage(imageInput.files[0]);
-
-                // Validate file size (max 5MB)
-                if (file.size > 5 * 1024 * 1024) {
-                    showToast('La imagen es demasiado grande. Máximo 5MB.', 'error');
+            try {
+                const resolvedFotos = await this.resolveFotoCollection('new', folio);
+                if (resolvedFotos && resolvedFotos.fotos.length) {
+                    deliveryData.fotosMueble = resolvedFotos.fotos;
+                    if (resolvedFotos.selected) {
+                        deliveryData.fotoMuebleUrl = resolvedFotos.selected.url;
+                        if (resolvedFotos.selected.path) deliveryData.fotoMueblePath = resolvedFotos.selected.path;
+                    }
+                }
+            } catch (fotoError) {
+                if (fotoError && fotoError.code === 'too-large') {
+                    showToast(fotoError.message, 'error');
                     setButtonLoading(submitBtn, false);
                     if (regPrintBtn) regPrintBtn.disabled = false;
                     return;
                 }
+                console.error('Error uploading furniture photo:', fotoError);
+                showToast('No se pudo subir la foto del mueble. La entrega se guardará sin foto.', 'warning');
+            }
 
-                // Upload to Firebase Storage
-                const storage = firebase.storage();
-                const fileExt = (file.name.split('.').pop() || 'jpg').toLowerCase();
-                const fileName = `deliveries/${folio}_${Date.now()}.${fileExt}`;
-                const storageRef = storage.ref(fileName);
-
+            const imageInput = document.getElementById('delivery-image');
+            const imageFile = imageInput && imageInput.files && imageInput.files[0];
+            if (imageFile || this._newImageSelection) {
                 try {
-                    const mimeType = file.type && file.type.startsWith('image/') ? file.type : 'image/jpeg';
-                    const snapshot = await storageRef.put(file, { contentType: mimeType });
-                    const downloadURL = await snapshot.ref.getDownloadURL();
-                    deliveryData.imageUrl = downloadURL;
-                    deliveryData.imagePath = fileName;
-                } catch (uploadError) {
-                    console.error('Error uploading image:', uploadError);
-                    const detalle = (uploadError && (uploadError.code || uploadError.message)) || 'desconocido';
-                    showToast(`No se pudo subir la imagen (${detalle}). La entrega se guardará sin imagen.`, 'warning');
+                    const resolved = await this.resolveImageField(imageFile, this._newImageSelection, folio);
+                    if (resolved) {
+                        deliveryData.imageUrl = resolved.imageUrl;
+                        if (resolved.imagePath) deliveryData.imagePath = resolved.imagePath;
+                    }
+                } catch (docError) {
+                    if (docError && docError.code === 'too-large') {
+                        showToast(docError.message, 'error');
+                        setButtonLoading(submitBtn, false);
+                        if (regPrintBtn) regPrintBtn.disabled = false;
+                        return;
+                    }
+                    console.error('Error uploading signed document:', docError);
+                    showToast('No se pudo subir el documento firmado. La entrega se guardará sin él.', 'warning');
                 }
             }
 
@@ -358,6 +404,13 @@ const Deliveries = {
             try {
                 docRef = await db.collection('deliveries').add(deliveryData);
             } catch (addError) {
+                if (Array.isArray(deliveryData.fotosMueble)) {
+                    for (const f of deliveryData.fotosMueble) {
+                        if (f && f.path) { try { await firebase.storage().ref(f.path).delete(); } catch (e) {} }
+                    }
+                } else if (deliveryData.fotoMueblePath) {
+                    try { await firebase.storage().ref(deliveryData.fotoMueblePath).delete(); } catch (e) {}
+                }
                 if (deliveryData.imagePath) {
                     try { await firebase.storage().ref(deliveryData.imagePath).delete(); } catch (e) {}
                 }
@@ -383,6 +436,10 @@ const Deliveries = {
 
             // Reload deliveries
             await this.loadDeliveries();
+            if (document.getElementById('delivery-image-library-list')) {
+                this.renderImageLibrary('delivery-image-library-list', 'delivery-image-library', null, null);
+                this.renderFotoCollection('new');
+            }
 
         } catch (error) {
             console.error('Error saving delivery:', error);
@@ -416,6 +473,338 @@ const Deliveries = {
         img.src = url;
         if (nameEl) nameEl.textContent = `${file.name} (${(file.size / 1024 / 1024).toFixed(2)} MB)`;
         container.style.display = 'block';
+    },
+
+    showImagePreviewUrl(url, label, imgId, containerId, nameId) {
+        const container = document.getElementById(containerId);
+        const img = document.getElementById(imgId);
+        const nameEl = nameId ? document.getElementById(nameId) : null;
+        if (!container || !img) return;
+        this._previewUrls = this._previewUrls || {};
+        this._releasePreview(containerId);
+        img.src = sanitizeUrl(url) || '';
+        if (nameEl) nameEl.textContent = label || '';
+        container.style.display = 'block';
+    },
+
+    getDeliveryFotos(delivery) {
+        if (!delivery) return [];
+        if (Array.isArray(delivery.fotosMueble) && delivery.fotosMueble.length) {
+            return delivery.fotosMueble.filter(f => f && f.url).map(f => ({ url: f.url, path: f.path || '' }));
+        }
+        if (delivery.fotoMuebleUrl) return [{ url: delivery.fotoMuebleUrl, path: delivery.fotoMueblePath || '' }];
+        return [];
+    },
+
+    getImageLibrary(excludeDeliveryId, field = 'imageUrl', excludeUrls) {
+        const seen = new Set(excludeUrls || []);
+        const photos = [];
+        (this.deliveries || []).forEach(d => {
+            if (d.id === excludeDeliveryId) return;
+            if (field === 'fotoMuebleUrl') {
+                this.getDeliveryFotos(d).forEach(f => {
+                    if (!f.url || seen.has(f.url)) return;
+                    seen.add(f.url);
+                    photos.push({ imageUrl: f.url, imagePath: f.path || '', folio: d.folio || '' });
+                });
+                return;
+            }
+            const url = d[field];
+            if (!url || seen.has(url)) return;
+            seen.add(url);
+            photos.push({ imageUrl: url, imagePath: d.imagePath || '', folio: d.folio || '' });
+        });
+        return photos;
+    },
+
+    renderImageLibrary(listId, containerId, excludeDeliveryId, selectedUrl, field = 'imageUrl', excludeUrls) {
+        const list = document.getElementById(listId);
+        const container = document.getElementById(containerId);
+        if (!list || !container) return;
+        const photos = this.getImageLibrary(excludeDeliveryId, field, excludeUrls);
+        list._deliveryPhotos = photos;
+        if (!photos.length) {
+            container.style.display = 'none';
+            list.innerHTML = '';
+            return;
+        }
+        container.style.display = 'block';
+        list.innerHTML = photos.map((p, idx) => {
+            const url = (sanitizeUrl(p.imageUrl) || '').replace(/"/g, '&quot;');
+            const active = selectedUrl && p.imageUrl === selectedUrl ? 'border-color:#2563eb;' : 'border-color:transparent;';
+            const title = p.folio ? 'Folio ' + sanitizeHTML(p.folio) : 'Foto guardada';
+            return `<img class="delivery-library-thumb" data-index="${idx}" src="${url}" alt="Foto guardada" title="${title}" style="width:64px;height:64px;object-fit:cover;border-radius:8px;border:2px solid;${active}cursor:pointer;flex:0 0 auto;background:#f8fafc;">`;
+        }).join('');
+    },
+
+    bindImageLibrary(listId, onSelect) {
+        const list = document.getElementById(listId);
+        if (!list) return;
+        list.addEventListener('click', (e) => {
+            const img = e.target.closest('.delivery-library-thumb');
+            if (!img) return;
+            const photos = list._deliveryPhotos || [];
+            const photo = photos[Number(img.dataset.index)];
+            if (photo) onSelect(photo);
+        });
+    },
+
+    initFotoCollection(key, config) {
+        this._fotoCollections = this._fotoCollections || {};
+        this._fotoItemSeq = this._fotoItemSeq || 0;
+        const prev = this._fotoCollections[key];
+        if (prev) {
+            prev.items.forEach(it => {
+                if (it.kind === 'file' && it.previewUrl) {
+                    try { URL.revokeObjectURL(it.previewUrl); } catch (e) {}
+                }
+            });
+        }
+        const items = (config.existing || []).map(p => ({ id: 'f' + (++this._fotoItemSeq), kind: 'stored', url: p.url, path: p.path || '' }));
+        let selectedId = null;
+        if (config.selectedUrl) {
+            const match = items.find(it => it.url === config.selectedUrl);
+            if (match) selectedId = match.id;
+        }
+        if (!selectedId && items.length) selectedId = items[0].id;
+        const state = {
+            items,
+            selectedId,
+            listId: config.listId,
+            inputId: config.inputId,
+            libraryListId: config.libraryListId,
+            libraryContainerId: config.libraryContainerId,
+            excludeDeliveryId: config.excludeDeliveryId || null
+        };
+        this._fotoCollections[key] = state;
+        const list = document.getElementById(config.listId);
+        if (list) {
+            list.addEventListener('click', (e) => {
+                const viewBtn = e.target.closest('.foto-thumb-view');
+                if (viewBtn) {
+                    const item = state.items.find(it => it.id === viewBtn.dataset.id);
+                    if (item) this.openFotoViewer(item.previewUrl || sanitizeUrl(item.url) || '');
+                    return;
+                }
+                const removeBtn = e.target.closest('.foto-thumb-remove');
+                if (removeBtn) {
+                    this.removeFotoItem(key, removeBtn.dataset.id);
+                    return;
+                }
+                const img = e.target.closest('.foto-thumb-select');
+                if (img) this.selectFotoItem(key, img.dataset.id);
+            });
+        }
+        const input = document.getElementById(config.inputId);
+        if (input) {
+            input.addEventListener('change', () => this.handleFotoFiles(key, input));
+        }
+        this.bindImageLibrary(config.libraryListId, (photo) => this.addLibraryFotoItem(key, photo));
+        this.renderFotoCollection(key);
+    },
+
+    fotoCollectionUrls(key) {
+        const state = this._fotoCollections && this._fotoCollections[key];
+        if (!state) return [];
+        return state.items.map(it => it.url).filter(Boolean);
+    },
+
+    renderFotoCollection(key) {
+        const state = this._fotoCollections && this._fotoCollections[key];
+        if (!state) return;
+        const list = document.getElementById(state.listId);
+        if (list) {
+            if (!state.items.length) {
+                list.innerHTML = '<span style="font-size:0.78rem;color:#6b7280;padding:0.25rem 0;display:block;">Sin fotos agregadas</span>';
+            } else {
+                list.innerHTML = state.items.map(item => {
+                    const rawSrc = item.previewUrl ? item.previewUrl : (sanitizeUrl(item.url) || '');
+                    const src = rawSrc.replace(/"/g, '&quot;');
+                    const selected = item.id === state.selectedId;
+                    return `<div class="foto-thumb" data-id="${item.id}" style="position:relative;flex:0 0 auto;width:72px;height:72px;">
+                        <img class="foto-thumb-select" data-id="${item.id}" src="${src}" alt="Foto del mueble" title="Usar en el PDF" style="width:72px;height:72px;object-fit:cover;border-radius:8px;border:2px solid ${selected ? '#2563eb' : '#e5e7eb'};cursor:pointer;background:#f8fafc;">
+                        ${selected ? '<span style="position:absolute;left:2px;bottom:2px;background:#2563eb;color:#fff;font-size:0.6rem;padding:1px 4px;border-radius:4px;pointer-events:none;">PDF</span>' : ''}
+                        <button type="button" class="foto-thumb-view" data-id="${item.id}" title="Ver tamaño completo" aria-label="Ver tamaño completo" style="position:absolute;top:4px;left:4px;width:24px;height:24px;border:1px solid #2563eb;border-radius:50%;background:#ffffff;color:#1e3a8a;cursor:pointer;padding:0;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,.35);"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg></button>
+                        <button type="button" class="foto-thumb-remove" data-id="${item.id}" title="Quitar foto" aria-label="Quitar foto" style="position:absolute;top:4px;right:4px;width:22px;height:22px;border:none;border-radius:50%;background:#dc2626;color:#fff;font-size:12px;font-weight:700;line-height:22px;cursor:pointer;padding:0;box-shadow:0 1px 4px rgba(0,0,0,.35);">✕</button>
+                    </div>`;
+                }).join('');
+            }
+        }
+        this.renderImageLibrary(state.libraryListId, state.libraryContainerId, state.excludeDeliveryId, null, 'fotoMuebleUrl', this.fotoCollectionUrls(key));
+    },
+
+    handleFotoFiles(key, input) {
+        const state = this._fotoCollections && this._fotoCollections[key];
+        if (!state) return;
+        const files = Array.from(input.files || []);
+        files.forEach(file => {
+            if (!file || (file.type && !file.type.startsWith('image/'))) return;
+            const id = 'f' + (++this._fotoItemSeq);
+            state.items.push({ id, kind: 'file', file, previewUrl: URL.createObjectURL(file) });
+            if (!state.selectedId) state.selectedId = id;
+        });
+        input.value = '';
+        this.renderFotoCollection(key);
+    },
+
+    addLibraryFotoItem(key, photo) {
+        const state = this._fotoCollections && this._fotoCollections[key];
+        if (!state || !photo) return;
+        const existing = state.items.find(it => it.url === photo.imageUrl);
+        if (existing) {
+            state.selectedId = existing.id;
+            this.renderFotoCollection(key);
+            return;
+        }
+        const id = 'f' + (++this._fotoItemSeq);
+        state.items.push({ id, kind: 'library', url: photo.imageUrl, source: photo });
+        state.selectedId = id;
+        this.renderFotoCollection(key);
+    },
+
+    openFotoViewer(src) {
+        if (!src) return;
+        const overlay = document.createElement('div');
+        this.activeModals.push(overlay);
+        overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center;z-index:10050;padding:1rem;';
+        overlay.innerHTML = `<button type="button" title="Cerrar" style="position:absolute;top:1rem;right:1rem;background:#fff;border:none;border-radius:50%;width:40px;height:40px;font-size:1.3rem;cursor:pointer;">✕</button><img src="${src.replace(/"/g, '&quot;')}" alt="Foto del mueble" style="max-width:92vw;max-height:88vh;border-radius:0.5rem;box-shadow:0 8px 30px rgba(0,0,0,.4);background:#fff;">`;
+        const close = () => {
+            overlay.remove();
+            this.activeModals = this.activeModals.filter(m => m !== overlay);
+        };
+        overlay.addEventListener('click', (e) => {
+            if (e.target === overlay || e.target.closest('button')) close();
+        });
+        document.body.appendChild(overlay);
+    },
+
+    selectFotoItem(key, id) {
+        const state = this._fotoCollections && this._fotoCollections[key];
+        if (!state) return;
+        if (!state.items.some(it => it.id === id)) return;
+        state.selectedId = id;
+        this.renderFotoCollection(key);
+    },
+
+    removeFotoItem(key, id) {
+        const state = this._fotoCollections && this._fotoCollections[key];
+        if (!state) return;
+        const idx = state.items.findIndex(it => it.id === id);
+        if (idx < 0) return;
+        const item = state.items[idx];
+        if (item.kind === 'file' && item.previewUrl) {
+            try { URL.revokeObjectURL(item.previewUrl); } catch (e) {}
+        }
+        state.items.splice(idx, 1);
+        if (state.selectedId === id) {
+            state.selectedId = state.items.length ? state.items[0].id : null;
+        }
+        this.renderFotoCollection(key);
+    },
+
+    resetFotoCollection(key) {
+        const state = this._fotoCollections && this._fotoCollections[key];
+        if (!state) return;
+        state.items.forEach(item => {
+            if (item.kind === 'file' && item.previewUrl) {
+                try { URL.revokeObjectURL(item.previewUrl); } catch (e) {}
+            }
+        });
+        state.items = [];
+        state.selectedId = null;
+        this.renderFotoCollection(key);
+    },
+
+    async resolveFotoCollection(key, folioRef) {
+        const state = this._fotoCollections && this._fotoCollections[key];
+        if (!state) return null;
+        const resolved = [];
+        const uploadedPaths = [];
+        try {
+            for (const item of state.items) {
+                if (item.kind === 'stored') {
+                    resolved.push({ id: item.id, url: item.url, path: item.path || '' });
+                } else if (item.kind === 'file') {
+                    const uploaded = await this.uploadImageFile(item.file, folioRef);
+                    if (uploaded.imagePath) uploadedPaths.push(uploaded.imagePath);
+                    resolved.push({ id: item.id, url: uploaded.imageUrl, path: uploaded.imagePath || '' });
+                } else if (item.kind === 'library') {
+                    const reused = await this.prepareReusedImage(item.source, folioRef);
+                    if (reused) {
+                        if (reused.imagePath) uploadedPaths.push(reused.imagePath);
+                        resolved.push({ id: item.id, url: reused.imageUrl, path: reused.imagePath || '' });
+                    }
+                }
+            }
+        } catch (err) {
+            for (const p of uploadedPaths) {
+                try { await firebase.storage().ref(p).delete(); } catch (e) {}
+            }
+            throw err;
+        }
+        const selected = resolved.find(r => r.id === state.selectedId) || resolved[0] || null;
+        return {
+            fotos: resolved.map(r => ({ url: r.url, path: r.path || '' })),
+            selected: selected ? { url: selected.url, path: selected.path || '' } : null
+        };
+    },
+
+    async prepareReusedImage(source, folioRef) {
+        if (!source || !source.imageUrl) return null;
+        const storage = firebase.storage();
+        if (source.imagePath) {
+            const ext = (source.imagePath.split('.').pop() || 'jpg').toLowerCase();
+            const safeExt = /^[a-z0-9]+$/.test(ext) ? ext : 'jpg';
+            const folioPart = String(folioRef || 'foto').replace(/[^a-zA-Z0-9_-]/g, '_') || 'foto';
+            try {
+                const blob = await storage.ref(source.imagePath).getBlob();
+                const fileName = `deliveries/${folioPart}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${safeExt}`;
+                const snap = await storage.ref(fileName).put(blob, { contentType: blob.type || 'image/jpeg' });
+                return { imageUrl: await snap.ref.getDownloadURL(), imagePath: fileName };
+            } catch (e) {
+                console.error('Error copying reused image:', e);
+            }
+        }
+        return { imageUrl: source.imageUrl };
+    },
+
+    async uploadImageFile(file, folioRef) {
+        const compressed = await this.compressImage(file);
+        if (compressed.size > 5 * 1024 * 1024) {
+            const err = new Error('La imagen es demasiado grande. Máximo 5MB.');
+            err.code = 'too-large';
+            throw err;
+        }
+        const storage = firebase.storage();
+        const ext = (compressed.name.split('.').pop() || 'jpg').toLowerCase();
+        const folioPart = String(folioRef || 'foto').replace(/[^a-zA-Z0-9_-]/g, '_') || 'foto';
+        const fileName = `deliveries/${folioPart}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
+        const mimeType = compressed.type && compressed.type.startsWith('image/') ? compressed.type : 'image/jpeg';
+        const snap = await storage.ref(fileName).put(compressed, { contentType: mimeType });
+        return { imageUrl: await snap.ref.getDownloadURL(), imagePath: fileName };
+    },
+
+    async resolveImageField(file, selection, folioRef) {
+        if (file) return this.uploadImageFile(file, folioRef);
+        if (selection) return this.prepareReusedImage(selection, folioRef);
+        return null;
+    },
+
+    async imageForPrint(url) {
+        if (!url || url.startsWith('data:')) return url || '';
+        try {
+            const res = await fetch(url, { mode: 'cors' });
+            if (!res.ok) return url;
+            const blob = await res.blob();
+            return await new Promise((resolve) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(reader.result);
+                reader.onerror = () => resolve(url);
+                reader.readAsDataURL(blob);
+            });
+        } catch (e) {
+            return url;
+        }
     },
 
     hideImagePreview(containerId) {
@@ -476,6 +865,9 @@ const Deliveries = {
             form.reset();
         }
         this.hideImagePreview('delivery-image-preview');
+        this._newImageSelection = null;
+        this.resetFotoCollection('new');
+        this.renderImageLibrary('delivery-image-library-list', 'delivery-image-library', null, null);
         const fechaEl = document.getElementById('delivery-fecha');
         if (fechaEl) {
             fechaEl.value = formatDateForInput(new Date());
@@ -580,11 +972,19 @@ const Deliveries = {
                                             title="Imprimir"
                                             style="min-width: 32px; padding: 0.25rem 0.5rem;"
                                         >🖨️</button>
+                                        ${this.getDeliveryFotos(delivery).length ? `
+                                        <button
+                                            class="btn btn-sm btn-info"
+                                            onclick="Deliveries.viewImage('${delivery.id}', 'fotoMuebleUrl')"
+                                            title="Ver foto del mueble"
+                                            style="min-width: 32px; padding: 0.25rem 0.5rem; background: #0ea5e9;"
+                                        >📷</button>
+                                        ` : ''}
                                         ${delivery.imageUrl ? `
                                         <button 
                                             class="btn btn-sm btn-info" 
                                             onclick="Deliveries.viewImage('${delivery.id}')"
-                                            title="Ver imagen"
+                                            title="Ver documento firmado"
                                             style="min-width: 32px; padding: 0.25rem 0.5rem; background: #3b82f6;"
                                         >🖼️</button>
                                         ` : ''}
@@ -608,10 +1008,12 @@ const Deliveries = {
     },
 
     // View delivery image
-    viewImage(deliveryId) {
+    viewImage(deliveryId, field = 'imageUrl') {
         const delivery = this.deliveries.find(d => d.id === deliveryId);
-        if (!delivery || !delivery.imageUrl) return;
-        const imageUrl = sanitizeHTML(delivery.imageUrl).replace(/"/g, '&quot;');
+        if (!delivery) return;
+        const imgUrl = delivery[field] || (field === 'fotoMuebleUrl' ? ((this.getDeliveryFotos(delivery)[0] || {}).url) : '');
+        if (!imgUrl) return;
+        const imageUrl = sanitizeHTML(imgUrl).replace(/"/g, '&quot;');
 
         this.closeAllModals();
         const modal = document.createElement('div');
@@ -672,6 +1074,9 @@ const Deliveries = {
         const canEdit = window.permissions?.canEdit;
         const canDelete = window.permissions?.canDelete;
         const imageSrc = delivery.imageUrl ? sanitizeHTML(delivery.imageUrl).replace(/"/g, '&quot;') : '';
+        const deliveryFotos = this.getDeliveryFotos(delivery);
+        const mainFotoUrl = delivery.fotoMuebleUrl || (deliveryFotos[0] && deliveryFotos[0].url) || '';
+        const fotoSrc = mainFotoUrl ? sanitizeHTML(mainFotoUrl).replace(/"/g, '&quot;') : '';
 
         this.closeAllModals();
         const modal = document.createElement('div');
@@ -718,10 +1123,16 @@ const Deliveries = {
                     <pre style="white-space: pre-wrap; font-family: var(--font-family); margin-top: 0.5rem;">${sanitizeHTML(delivery.accesorios)}</pre>
                 </div>
 
+                ${fotoSrc ? `
+                <div style="margin-bottom: 1.5rem;">
+                    <strong>Foto del mueble:</strong><br>
+                    <img src="${fotoSrc}" alt="Foto del mueble ${sanitizeHTML(delivery.folio || '')}" style="max-width: 100%; max-height: 320px; border-radius: 0.5rem; margin-top: 0.5rem; cursor: pointer; border: 1px solid var(--border-color, #e5e7eb);" onclick="Deliveries.viewImage('${deliveryId}', 'fotoMuebleUrl')">
+                </div>` : ''}
+
                 ${imageSrc ? `
                 <div style="margin-bottom: 1.5rem;">
-                    <strong>Imagen:</strong><br>
-                    <img src="${imageSrc}" alt="Imagen de entrega ${sanitizeHTML(delivery.folio || '')}" style="max-width: 100%; max-height: 320px; border-radius: 0.5rem; margin-top: 0.5rem; cursor: pointer; border: 1px solid var(--border-color, #e5e7eb);" onclick="Deliveries.viewImage('${deliveryId}')">
+                    <strong>Documento firmado:</strong><br>
+                    <img src="${imageSrc}" alt="Documento firmado ${sanitizeHTML(delivery.folio || '')}" style="max-width: 100%; max-height: 320px; border-radius: 0.5rem; margin-top: 0.5rem; cursor: pointer; border: 1px solid var(--border-color, #e5e7eb);" onclick="Deliveries.viewImage('${deliveryId}')">
                 </div>` : ''}
                 
                 <div style="display: flex; gap: 1rem; margin-top: 2rem; flex-wrap: wrap;">
@@ -828,11 +1239,22 @@ const Deliveries = {
                     </div>
 
                     <div class="form-group" style="margin-bottom: 1.5rem; border-top: 1px solid #eee; padding-top: 1rem;">
-                        <label><strong>Imagen</strong></label>
+                        <label><strong>Fotos del mueble</strong></label>
+                        <input type="file" id="edit-foto" accept="image/*" multiple style="width: 100%; padding: 0.5rem;">
+                        <div id="edit-foto-list" style="display: flex; gap: 0.5rem; overflow-x: auto; padding: 0.4rem 0; margin-top: 0.25rem;"></div>
+                        <div id="edit-foto-library" style="display: none; margin-top: 0.75rem;">
+                            <span style="display: block; font-size: 0.8rem; color: #374151; font-weight: 600;">O elige una foto guardada:</span>
+                            <div id="edit-foto-library-list" style="display: flex; gap: 0.5rem; overflow-x: auto; padding: 0.4rem 0; margin-top: 0.25rem;"></div>
+                        </div>
+                        <small style="color: #6b7280; display: block; margin-top: 0.25rem;">Toca una foto para elegir la que se imprime en el documento (Max 5MB)</small>
+                    </div>
+
+                    <div class="form-group" style="margin-bottom: 1.5rem; border-top: 1px solid #eee; padding-top: 1rem;">
+                        <label><strong>Documento firmado</strong></label>
                         <div id="image-preview-container" style="${delivery.imageUrl ? '' : 'display: none;'} margin-bottom: 0.5rem; text-align: center;">
                             <img id="current-image-preview" src="${safeAttribute(delivery.imageUrl || '')}" style="max-height: 100px; border-radius: 0.25rem;">
                             <div style="display: flex; justify-content: center; align-items: center; gap: 0.5rem; margin-top: 0.5rem;">
-                                <span style="font-size: 0.8rem; color: #666;">Imagen actual</span>
+                                <span style="font-size: 0.8rem; color: #666;">Documento actual</span>
                                 <button type="button" id="btn-delete-image" class="btn btn-sm btn-danger" style="padding: 0.2rem 0.5rem; font-size: 0.8rem;">
                                     🗑️ Eliminar
                                 </button>
@@ -841,10 +1263,14 @@ const Deliveries = {
                         <input type="hidden" id="delete-image-flag" value="false">
                         <input type="file" id="edit-image" accept="image/*" style="width: 100%; padding: 0.5rem;">
                         <div id="edit-image-preview" style="display: none; margin-top: 0.5rem; text-align: center;">
-                            <img id="edit-image-preview-img" src="" alt="Nueva imagen" style="max-height: 140px; max-width: 100%; border-radius: 0.25rem; border: 1px solid #e5e7eb;">
+                            <img id="edit-image-preview-img" src="" alt="Nuevo documento" style="max-height: 140px; max-width: 100%; border-radius: 0.25rem; border: 1px solid #e5e7eb;">
                             <div id="edit-image-preview-name" style="font-size: 0.75rem; color: #6b7280; margin-top: 0.25rem; word-break: break-all;"></div>
                         </div>
-                        <small style="color: #6b7280; display: block; margin-top: 0.25rem;">Subir nueva imagen para reemplazar la actual (Max 5MB)</small>
+                        <div id="edit-image-library" style="display: none; margin-top: 0.75rem;">
+                            <span style="display: block; font-size: 0.8rem; color: #374151; font-weight: 600;">O elige un documento guardado:</span>
+                            <div id="edit-image-library-list" style="display: flex; gap: 0.5rem; overflow-x: auto; padding: 0.4rem 0; margin-top: 0.25rem;"></div>
+                        </div>
+                        <small style="color: #6b7280; display: block; margin-top: 0.25rem;">Subir nuevo documento para reemplazar el actual (Max 5MB)</small>
                     </div>
                     
                     <div style="display: flex; gap: 1rem; justify-content: flex-end;">
@@ -861,6 +1287,28 @@ const Deliveries = {
 
         document.body.appendChild(modal);
 
+        this._editImageSelection = null;
+        this.initFotoCollection('edit', {
+            listId: 'edit-foto-list',
+            inputId: 'edit-foto',
+            libraryListId: 'edit-foto-library-list',
+            libraryContainerId: 'edit-foto-library',
+            excludeDeliveryId: deliveryId,
+            existing: this.getDeliveryFotos(delivery),
+            selectedUrl: delivery.fotoMuebleUrl || null
+        });
+
+        this.renderImageLibrary('edit-image-library-list', 'edit-image-library', deliveryId, null);
+        this.bindImageLibrary('edit-image-library-list', (photo) => {
+            this._editImageSelection = photo;
+            document.getElementById('delete-image-flag').value = 'false';
+            document.getElementById('edit-image').value = '';
+            const previewContainer = document.getElementById('image-preview-container');
+            if (previewContainer) previewContainer.style.display = 'none';
+            this.showImagePreviewUrl(photo.imageUrl, photo.folio ? `Documento guardado · Folio ${photo.folio}` : 'Documento guardado', 'edit-image-preview-img', 'edit-image-preview', 'edit-image-preview-name');
+            this.renderImageLibrary('edit-image-library-list', 'edit-image-library', deliveryId, photo.imageUrl);
+        });
+
         // Delete image button handler
         const btnDeleteImage = document.getElementById('btn-delete-image');
         if (btnDeleteImage) {
@@ -868,14 +1316,19 @@ const Deliveries = {
                 document.getElementById('image-preview-container').style.display = 'none';
                 document.getElementById('delete-image-flag').value = 'true';
                 document.getElementById('edit-image').value = ''; // Reset file input
+                this._editImageSelection = null;
+                this.hideImagePreview('edit-image-preview');
+                this.renderImageLibrary('edit-image-library-list', 'edit-image-library', deliveryId, null);
             };
         }
 
         // Image file input change handler to reset delete flag if new image selected
         document.getElementById('edit-image').onchange = (e) => {
             document.getElementById('delete-image-flag').value = 'false';
+            this._editImageSelection = null;
             const file = e.target.files && e.target.files[0];
             this.showImagePreview(file, 'edit-image-preview-img', 'edit-image-preview', 'edit-image-preview-name');
+            this.renderImageLibrary('edit-image-library-list', 'edit-image-library', deliveryId, null);
             if (file) {
                 const previewContainer = document.getElementById('image-preview-container');
                 if (previewContainer) previewContainer.style.display = 'none';
@@ -923,38 +1376,56 @@ const Deliveries = {
                 }
 
                 const deleteImageFlag = document.getElementById('delete-image-flag').value === 'true';
-
-                // Handle image upload if present
-                const imageInput = document.getElementById('edit-image');
-                if (imageInput && imageInput.files && imageInput.files[0]) {
-                    const file = await this.compressImage(imageInput.files[0]);
-
-                    // Validate file size (max 5MB)
-                    if (file.size > 5 * 1024 * 1024) {
-                        showToast('La imagen es demasiado grande. Máximo 5MB.', 'error');
+                let newFotoPaths = null;
+                try {
+                    const resolvedFotos = await this.resolveFotoCollection('edit', updatedData.folio);
+                    if (resolvedFotos) {
+                        newFotoPaths = new Set(resolvedFotos.fotos.map(f => f.path).filter(Boolean));
+                        if (resolvedFotos.fotos.length) {
+                            updatedData.fotosMueble = resolvedFotos.fotos;
+                            if (resolvedFotos.selected) {
+                                updatedData.fotoMuebleUrl = resolvedFotos.selected.url;
+                                updatedData.fotoMueblePath = resolvedFotos.selected.path ? resolvedFotos.selected.path : firebase.firestore.FieldValue.delete();
+                            }
+                        } else {
+                            updatedData.fotosMueble = firebase.firestore.FieldValue.delete();
+                            updatedData.fotoMuebleUrl = firebase.firestore.FieldValue.delete();
+                            updatedData.fotoMueblePath = firebase.firestore.FieldValue.delete();
+                        }
+                    }
+                } catch (fotoError) {
+                    if (fotoError && fotoError.code === 'too-large') {
+                        showToast(fotoError.message, 'error');
                         saveBtn.disabled = false;
                         saveBtn.textContent = '💾 Guardar Cambios';
                         return;
                     }
+                    console.error('Error uploading furniture photo:', fotoError);
+                    showToast('No se pudo subir la foto del mueble (se omite).', 'warning');
+                }
 
-                    // Upload to Firebase Storage
-                    const storage = firebase.storage();
-                    const fileExt = (file.name.split('.').pop() || 'jpg').toLowerCase();
-                    const fileName = `deliveries/${updatedData.folio}_${Date.now()}.${fileExt}`;
-                    const storageRef = storage.ref(fileName);
-
-                    const mimeType = file.type && file.type.startsWith('image/') ? file.type : 'image/jpeg';
-                    const snapshot = await storageRef.put(file, { contentType: mimeType });
-                    const downloadURL = await snapshot.ref.getDownloadURL();
-
-                    updatedData.imageUrl = downloadURL;
-                    updatedData.imagePath = fileName;
+                const imageInput = document.getElementById('edit-image');
+                const imageFile = imageInput && imageInput.files && imageInput.files[0];
+                if (imageFile || this._editImageSelection) {
+                    try {
+                        const resolved = await this.resolveImageField(imageFile, this._editImageSelection, updatedData.folio);
+                        if (resolved) {
+                            updatedData.imageUrl = resolved.imageUrl;
+                            if (resolved.imagePath) updatedData.imagePath = resolved.imagePath;
+                        }
+                    } catch (docError) {
+                        if (docError && docError.code === 'too-large') {
+                            showToast(docError.message, 'error');
+                            saveBtn.disabled = false;
+                            saveBtn.textContent = '💾 Guardar Cambios';
+                            return;
+                        }
+                        console.error('Error uploading signed document:', docError);
+                        showToast('No se pudo subir el documento firmado (se omite).', 'warning');
+                    }
                 } else if (deleteImageFlag) {
-                    // Update to remove image fields if flagged for deletion
                     updatedData.imageUrl = firebase.firestore.FieldValue.delete();
                     updatedData.imagePath = firebase.firestore.FieldValue.delete();
-
-                    // Try to delete from storage if path exists (optional, best effort)
                     if (delivery.imagePath) {
                         try {
                             await firebase.storage().ref(delivery.imagePath).delete();
@@ -966,7 +1437,15 @@ const Deliveries = {
 
                 await firebase.firestore().collection('deliveries').doc(deliveryId).update(updatedData);
 
-                if (updatedData.imagePath && delivery.imagePath && delivery.imagePath !== updatedData.imagePath) {
+                if (newFotoPaths) {
+                    const oldPaths = this.getDeliveryFotos(delivery).map(f => f.path).filter(Boolean);
+                    for (const oldPath of oldPaths) {
+                        if (!newFotoPaths.has(oldPath)) {
+                            try { await firebase.storage().ref(oldPath).delete(); } catch (e) {}
+                        }
+                    }
+                }
+                if (delivery.imagePath && delivery.imagePath !== updatedData.imagePath && !deleteImageFlag) {
                     try { await firebase.storage().ref(delivery.imagePath).delete(); } catch (e) {}
                 }
 
@@ -1013,6 +1492,13 @@ const Deliveries = {
                 } catch (e) {}
             }
             await firebase.firestore().collection('deliveries').doc(deliveryId).delete();
+            if (delivery) {
+                const fotoPaths = this.getDeliveryFotos(delivery).map(f => f.path).filter(Boolean);
+                const allFotoPaths = new Set(fotoPaths.concat(delivery.fotoMueblePath ? [delivery.fotoMueblePath] : []));
+                for (const p of allFotoPaths) {
+                    try { await firebase.storage().ref(p).delete(); } catch (e) {}
+                }
+            }
             if (delivery && delivery.imagePath) {
                 try { await firebase.storage().ref(delivery.imagePath).delete(); } catch (e) {}
             }
@@ -1046,49 +1532,56 @@ const Deliveries = {
         const companyName = settings.companyName || 'DALSE';
         const mainLogo = sanitizeHTML(settings.logo1 || '').replace(/"/g, '&quot;');
         const secondaryLogo = sanitizeHTML(settings.logo2 || '').replace(/"/g, '&quot;');
+        const printFotoUrl = delivery.fotoMuebleUrl || ((this.getDeliveryFotos(delivery)[0] || {}).url) || '';
+        const deliveryImageRaw = printFotoUrl ? await this.imageForPrint(sanitizeUrl(printFotoUrl) || '') : '';
+        const deliveryImage = deliveryImageRaw ? deliveryImageRaw.replace(/&/g, '&amp;').replace(/"/g, '&quot;') : '';
 
-        printArea.innerHTML = `
+        const renderPrintDoc = (fotoMaxHeight) => `
             <div style="font-family: Arial, sans-serif; padding: 20px; max-width: 800px; margin: 0 auto; color: #172b4d; background: #fff; line-height: 1.4; overflow-wrap: anywhere;">
-                <div style="display: flex; justify-content: space-between; align-items: center; gap: 24px; border-top: 5px solid #173b63; border-bottom: 1px solid #cbd5e1; padding: 22px 8px; margin-bottom: 20px; break-inside: avoid;">
-                    ${mainLogo
-                ? `<img src="${mainLogo}" alt="Logo DALSE" style="height: 82px; max-width: 220px; object-fit: contain;">`
-                : `<span style="font-size: 30px; letter-spacing: 3px; font-weight: bold; color: #173b63;">DALSE</span>`}
-                    ${secondaryLogo
-                ? `<img src="${secondaryLogo}" alt="Logo INCEDE" style="height: 82px; max-width: 220px; object-fit: contain;">`
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 16px; border-top: 4px solid #173b63; border-bottom: 1px solid #cbd5e1; padding: 10px 4px; margin-bottom: 12px; break-inside: avoid;">
+                    <div style="display: flex; align-items: center; gap: 14px; min-width: 0;">
+                        ${mainLogo
+                ? `<img src="${mainLogo}" alt="Logo DALSE" style="height: 46px; max-width: 150px; object-fit: contain;">`
+                : `<span style="font-size: 22px; letter-spacing: 2px; font-weight: bold; color: #173b63;">DALSE</span>`}
+                        ${secondaryLogo
+                ? `<img src="${secondaryLogo}" alt="Logo INCEDE" style="height: 46px; max-width: 150px; object-fit: contain;">`
                 : (companyName.trim().toUpperCase() !== 'DALSE'
-                    ? `<span style="font-size: 18px; font-weight: bold; color: #334155;">${sanitizeHTML(companyName)}</span>`
+                    ? `<span style="font-size: 14px; font-weight: bold; color: #334155;">${sanitizeHTML(companyName)}</span>`
                     : '')}
+                    </div>
+                    <div style="text-align: right; flex: 0 0 auto;">
+                        <h2 style="margin: 0; font-size: 14px; letter-spacing: 0.5px; color: #173b63; line-height: 1.15;">REGISTRO DE ENTREGA</h2>
+                        <p style="margin: 2px 0 0; font-size: 9.5px; color: #526174; line-height: 1.25;">Control de entrega y recepción de accesorios y muebles</p>
+                        <p style="margin: 5px 0 0; font-size: 11px; color: #334155; line-height: 1.2;"><span style="font-weight: 800; color: #173b63;">Folio: ${sanitizeHTML(delivery.folio || delivery.id.substring(0, 8).toUpperCase())}</span><span style="color: #94a3b8; margin: 0 6px;">|</span>Fecha: ${delivery.fecha ? formatDate(delivery.fecha) : 'N/A'}</p>
+                    </div>
                 </div>
 
-                <div style="display: flex; justify-content: space-between; align-items: center; gap: 20px; padding: 14px 16px; border: 1px solid #cbd5e1; border-left: 4px solid #173b63; border-radius: 6px; margin-bottom: 22px; break-inside: avoid;">
-                    <div>
-                        <h2 style="margin: 0; font-size: 16px; color: #173b63;">REGISTRO DE ENTREGA</h2>
-                        <p style="margin: 4px 0 0; font-size: 11px; color: #526174;">Control de entrega y recepción de accesorios y muebles</p>
+                <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; break-inside: avoid;">
+                    <div style="padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px; background: #f8fafc; min-width: 0;">
+                        <strong style="display: block; margin-bottom: 2px; color: #64748b; font-size: 8.5px; letter-spacing: 0.6px; text-transform: uppercase;">Cliente</strong>
+                        <span style="display: block; font-size: 0.82rem; font-weight: 700; color: #172b4d; line-height: 1.25; overflow-wrap: anywhere;">${sanitizeHTML(delivery.cliente)}</span>
                     </div>
-                    <div style="text-align: right;">
-                        <p style="margin: 0; font-weight: bold; font-size: 15px;">Folio: ${sanitizeHTML(delivery.folio || delivery.id.substring(0, 8).toUpperCase())}</p>
-                        <p style="margin: 5px 0 0; font-size: 12px; color: #526174;">Fecha: ${delivery.fecha ? formatDate(delivery.fecha) : 'N/A'}</p>
+                    <div style="padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px; background: #f8fafc; min-width: 0;">
+                        <strong style="display: block; margin-bottom: 2px; color: #64748b; font-size: 8.5px; letter-spacing: 0.6px; text-transform: uppercase;">Tienda</strong>
+                        <span style="display: block; font-size: 0.82rem; font-weight: 700; color: #172b4d; line-height: 1.25; overflow-wrap: anywhere;">${sanitizeHTML(delivery.tienda)}</span>
                     </div>
-                </div>
-                
-                <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 15px; margin-bottom: 20px;">
-                    <div style="padding: 12px; border: 1px solid #ddd; border-radius: 8px;">
-                        <strong style="display: block; margin-bottom: 5px; color: #666; font-size: 0.85rem; text-transform: uppercase;">Cliente</strong>
-                        <span style="font-size: 1rem; font-weight: bold;">${sanitizeHTML(delivery.cliente)}</span>
-                    </div>
-                    <div style="padding: 12px; border: 1px solid #ddd; border-radius: 8px;">
-                        <strong style="display: block; margin-bottom: 5px; color: #666; font-size: 0.85rem; text-transform: uppercase;">Tienda</strong>
-                        <span style="font-size: 1rem; font-weight: bold;">${sanitizeHTML(delivery.tienda)}</span>
-                    </div>
-                    <div style="padding: 12px; border: 1px solid #ddd; border-radius: 8px; grid-column: span 2;">
-                        <strong style="display: block; margin-bottom: 5px; color: #666; font-size: 0.85rem; text-transform: uppercase;">Tipo de Mueble</strong>
-                        <span style="font-size: 1rem; font-weight: bold;">${sanitizeHTML(delivery.tipoMueble)}</span>
+                    <div style="padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px; background: #f8fafc; min-width: 0;">
+                        <strong style="display: block; margin-bottom: 2px; color: #64748b; font-size: 8.5px; letter-spacing: 0.6px; text-transform: uppercase;">Tipo de Mueble</strong>
+                        <span style="display: block; font-size: 0.82rem; font-weight: 700; color: #172b4d; line-height: 1.25; overflow-wrap: anywhere;">${sanitizeHTML(delivery.tipoMueble)}</span>
                     </div>
                 </div>
                 
+                ${deliveryImage ? `
+                <div style="margin-bottom: 20px; break-inside: avoid;">
+                    <h2 style="font-size: 13px; border-bottom: 1px solid #cbd5e1; padding-bottom: 8px; margin-bottom: 10px; text-transform: uppercase; letter-spacing: 1px; color: #173b63;">Foto del mueble</h2>
+                    <div style="text-align: center; background: #f9f9f9; border: 1px solid #eee; border-radius: 8px; padding: 10px; height: ${fotoMaxHeight}px; box-sizing: border-box; display: flex; align-items: center; justify-content: center;">
+                        <img src="${deliveryImage}" alt="Foto del mueble" style="display: block; max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 4px;">
+                    </div>
+                </div>` : ''}
+
                 <div style="margin-bottom: 25px;">
                     <h2 style="font-size: 13px; border-bottom: 1px solid #cbd5e1; padding-bottom: 8px; margin-bottom: 10px; text-transform: uppercase; letter-spacing: 1px; color: #173b63;">Accesorios incluidos</h2>
-                    <div style="background: #f9f9f9; padding: 15px; border-radius: 8px; min-height: 80px; border: 1px solid #eee; white-space: pre-wrap; font-family: inherit; line-height: 1.5;">${sanitizeHTML(delivery.accesorios)}</div>
+                    <div style="background: #f9f9f9; padding: 15px; border-radius: 8px; min-height: 80px; border: 1px solid #eee; white-space: pre-wrap; font-family: inherit; line-height: 1.5; break-inside: auto; page-break-inside: auto;">${sanitizeHTML(delivery.accesorios)}</div>
                 </div>
                 
                 <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; margin-top: 30px; break-inside: avoid;">
@@ -1118,6 +1611,30 @@ const Deliveries = {
                 </div>
             </div>
         `;
+
+        let fotoMaxHeight = 220;
+        let printHtml = renderPrintDoc(fotoMaxHeight);
+        if (deliveryImage) {
+            const measureBox = document.createElement('div');
+            measureBox.style.cssText = 'position: fixed; left: -10000px; top: 0; width: 7.5in; background: #ffffff;';
+            measureBox.innerHTML = printHtml;
+            document.body.appendChild(measureBox);
+            try {
+                for (let i = 0; i < 6; i++) {
+                    const rootEl = measureBox.firstElementChild;
+                    const height = rootEl ? rootEl.offsetHeight : 0;
+                    if (height <= 950) break;
+                    const next = Math.max(70, fotoMaxHeight - (height - 950));
+                    if (next === fotoMaxHeight) break;
+                    fotoMaxHeight = next;
+                    printHtml = renderPrintDoc(fotoMaxHeight);
+                    measureBox.innerHTML = printHtml;
+                }
+            } finally {
+                measureBox.remove();
+            }
+        }
+        printArea.innerHTML = printHtml;
 
         await Promise.all(Array.from(printArea.querySelectorAll('img')).map(logoImg =>
             new Promise((resolve) => {
@@ -1346,9 +1863,12 @@ const Deliveries = {
         const sheet = document.createElement('div');
         this.activeModals.push(sheet);
         const folio = sanitizeHTML(d.folio || d.id.substring(0,8).toUpperCase());
-        const imageHtml = d.imageUrl
-            ? '<div><span style="font-size:0.65rem;text-transform:uppercase;color:#8e8e93;font-weight:600;">Imagen</span><img src="' + sanitizeHTML(d.imageUrl).replace(/"/g, '&quot;') + '" alt="Imagen de entrega" style="width:100%;max-height:260px;object-fit:contain;border-radius:10px;margin-top:6px;background:#f8fafc;cursor:pointer;" onclick="Deliveries.viewImage(\'' + d.id + '\')"></div>'
-            : '';
+        const fotoUrlMdf = d.fotoMuebleUrl || ((this.getDeliveryFotos(d)[0] || {}).url) || '';
+        const imageHtml = (fotoUrlMdf
+            ? '<div><span style="font-size:0.65rem;text-transform:uppercase;color:#8e8e93;font-weight:600;">Foto del mueble</span><img src="' + sanitizeHTML(fotoUrlMdf).replace(/"/g, '&quot;') + '" alt="Foto del mueble" style="width:100%;max-height:260px;object-fit:contain;border-radius:10px;margin-top:6px;background:#f8fafc;cursor:pointer;" onclick="Deliveries.viewImage(\'' + d.id + '\', \'fotoMuebleUrl\')"></div>'
+            : '') + (d.imageUrl
+            ? '<div><span style="font-size:0.65rem;text-transform:uppercase;color:#8e8e93;font-weight:600;">Documento firmado</span><img src="' + sanitizeHTML(d.imageUrl).replace(/"/g, '&quot;') + '" alt="Documento firmado" style="width:100%;max-height:260px;object-fit:contain;border-radius:10px;margin-top:6px;background:#f8fafc;cursor:pointer;" onclick="Deliveries.viewImage(\'' + d.id + '\')"></div>'
+            : '');
         sheet.innerHTML = '<div class="m-sheet-backdrop show" onclick="Deliveries.closeAllModals()"></div><div class="m-bottom-sheet show"><div class="m-sheet-handle"></div><div class="m-sheet-header"><span class="m-sheet-title">#' + folio + '</span><button class="m-sheet-close" onclick="Deliveries.closeAllModals()">✕</button></div><div class="m-sheet-body"><div style="display:flex;flex-direction:column;gap:12px;"><div><span style="font-size:0.65rem;text-transform:uppercase;color:#8e8e93;font-weight:600;">Cliente</span><div style="font-weight:500;">' + sanitizeHTML(d.cliente || '-') + '</div></div><div><span style="font-size:0.65rem;text-transform:uppercase;color:#8e8e93;font-weight:600;">Tienda</span><div style="font-weight:500;">' + sanitizeHTML(d.tienda || '-') + '</div></div><div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;"><div><span style="font-size:0.65rem;text-transform:uppercase;color:#8e8e93;font-weight:600;">Fecha</span><div style="font-weight:500;">' + (d.fecha ? formatDate(d.fecha) : '-') + '</div></div><div><span style="font-size:0.65rem;text-transform:uppercase;color:#8e8e93;font-weight:600;">Mueble</span><div style="font-weight:500;">' + sanitizeHTML(d.tipoMueble || '-') + '</div></div></div>' + (d.accesorios ? '<div><span style="font-size:0.65rem;text-transform:uppercase;color:#8e8e93;font-weight:600;">Accesorios</span><div style="font-weight:500;">' + sanitizeHTML(d.accesorios) + '</div></div>' : '') + imageHtml + '</div></div><div class="m-sheet-footer">' + (window.permissions?.canEdit ? '<button class="m-card-action" onclick="Deliveries.closeAllModals();Deliveries.showMobileForm(\'' + d.id + '\')">✏️ Editar</button>' : '') + ' 🖨️ <button class="m-card-action" onclick="Deliveries.printDelivery(\'' + d.id + '\')">Imprimir</button>' + (window.permissions?.canDelete ? '<button class="m-card-action delete" onclick="Deliveries.closeAllModals();Deliveries.deleteDelivery(\'' + d.id + '\')">🗑️ Eliminar</button>' : '') + '</div></div>';
         document.body.appendChild(sheet);
     },
@@ -1359,8 +1879,39 @@ const Deliveries = {
         this.closeAllModals();
         const sheet = document.createElement('div');
         this.activeModals.push(sheet);
-        sheet.innerHTML = '<div class="m-sheet-backdrop show" id="mdf-backdrop"></div><div class="m-bottom-sheet show" id="mdf-sheet"><div class="m-sheet-handle"></div><div class="m-sheet-header"><span class="m-sheet-title">' + (isEdit ? 'Editar Entrega' : 'Nueva Entrega') + '</span><button class="m-sheet-close" onclick="Deliveries.closeAllModals()">✕</button></div><div class="m-sheet-body"><div class="m-form-group"><label>Cliente</label><input type="text" id="mdf-cliente" value="' + sanitizeHTML(d?.cliente || '') + '"></div><div class="m-form-row"><div class="m-form-group"><label>Tienda</label><input type="text" id="mdf-tienda" value="' + sanitizeHTML(d?.tienda || '') + '"></div><div class="m-form-group"><label>Fecha</label><input type="date" id="mdf-fecha" value="' + (d?.fecha ? (typeof d.fecha === 'string' ? d.fecha.split('T')[0] : typeof d.fecha.toDate === 'function' ? formatDateForInput(d.fecha.toDate()) : String(d.fecha).split('T')[0]) : formatDateForInput(new Date())) + '"></div></div><div class="m-form-group"><label>Tipo de Mueble</label><select id="mdf-tipoMueble"><option>Sala</option><option>Comedor</option><option>Recámara</option><option>Colchón</option><option>Estufa</option><option>Refrigerador</option><option>Lavadora</option><option>Otro</option></select></div><div class="m-form-group"><label>Accesorios</label><textarea id="mdf-accesorios" rows="2">' + sanitizeHTML(d?.accesorios || '') + '</textarea></div></div><div class="m-sheet-footer"><button class="btn" onclick="Deliveries.closeAllModals()">Cancelar</button><button class="btn btn-primary" id="mdf-submit">' + (isEdit ? 'Guardar' : 'Crear') + '</button></div></div>';
+        sheet.innerHTML = '<div class="m-sheet-backdrop show" id="mdf-backdrop"></div><div class="m-bottom-sheet show" id="mdf-sheet"><div class="m-sheet-handle"></div><div class="m-sheet-header"><span class="m-sheet-title">' + (isEdit ? 'Editar Entrega' : 'Nueva Entrega') + '</span><button class="m-sheet-close" onclick="Deliveries.closeAllModals()">✕</button></div><div class="m-sheet-body"><div class="m-form-group"><label>Cliente</label><input type="text" id="mdf-cliente" value="' + sanitizeHTML(d?.cliente || '') + '"></div><div class="m-form-row"><div class="m-form-group"><label>Tienda</label><input type="text" id="mdf-tienda" value="' + sanitizeHTML(d?.tienda || '') + '"></div><div class="m-form-group"><label>Fecha</label><input type="date" id="mdf-fecha" value="' + (d?.fecha ? (typeof d.fecha === 'string' ? d.fecha.split('T')[0] : typeof d.fecha.toDate === 'function' ? formatDateForInput(d.fecha.toDate()) : String(d.fecha).split('T')[0]) : formatDateForInput(new Date())) + '"></div></div><div class="m-form-group"><label>Tipo de Mueble</label><select id="mdf-tipoMueble"><option>Sala</option><option>Comedor</option><option>Recámara</option><option>Colchón</option><option>Estufa</option><option>Refrigerador</option><option>Lavadora</option><option>Otro</option></select></div><div class="m-form-group"><label>Accesorios</label><textarea id="mdf-accesorios" rows="2">' + sanitizeHTML(d?.accesorios || '') + '</textarea></div><div class="m-form-group"><label>Fotos del mueble</label><input type="file" id="mdf-foto" accept="image/*" multiple style="width:100%;padding:4px 0;"><div id="mdf-foto-list" style="display:flex;gap:8px;overflow-x:auto;padding:6px 0;"></div><div id="mdf-foto-library" style="display:none;margin-top:8px;"><span style="display:block;font-size:0.7rem;color:#8e8e93;font-weight:600;text-transform:uppercase;">O elige una foto guardada</span><div id="mdf-foto-library-list" style="display:flex;gap:8px;overflow-x:auto;padding:6px 0;"></div></div></div><div class="m-form-group"><label>Documento firmado</label><input type="file" id="mdf-image" accept="image/*" style="width:100%;padding:4px 0;"><div id="mdf-image-preview" style="display:none;margin-top:8px;text-align:center;"><img id="mdf-image-preview-img" src="" alt="Vista previa" style="max-height:150px;max-width:100%;border-radius:8px;border:1px solid #e5e7eb;"><div id="mdf-image-preview-name" style="font-size:0.72rem;color:#6b7280;margin-top:4px;word-break:break-all;"></div></div><div id="mdf-image-library" style="display:none;margin-top:8px;"><span style="display:block;font-size:0.7rem;color:#8e8e93;font-weight:600;text-transform:uppercase;">O elige un documento guardado</span><div id="mdf-image-library-list" style="display:flex;gap:8px;overflow-x:auto;padding:6px 0;"></div></div></div></div><div class="m-sheet-footer"><button class="btn" onclick="Deliveries.closeAllModals()">Cancelar</button><button class="btn btn-primary" id="mdf-submit">' + (isEdit ? 'Guardar' : 'Crear') + '</button></div></div>';
         document.body.appendChild(sheet);
+
+        this._mobileImageSelection = null;
+        this.initFotoCollection('mobile', {
+            listId: 'mdf-foto-list',
+            inputId: 'mdf-foto',
+            libraryListId: 'mdf-foto-library-list',
+            libraryContainerId: 'mdf-foto-library',
+            excludeDeliveryId: isEdit ? id : null,
+            existing: isEdit ? this.getDeliveryFotos(d) : [],
+            selectedUrl: isEdit ? (d?.fotoMuebleUrl || null) : null
+        });
+        this.renderImageLibrary('mdf-image-library-list', 'mdf-image-library', isEdit ? id : null, null);
+        this.bindImageLibrary('mdf-image-library-list', (photo) => {
+            this._mobileImageSelection = photo;
+            const input = document.getElementById('mdf-image');
+            if (input) input.value = '';
+            this.showImagePreviewUrl(photo.imageUrl, photo.folio ? 'Documento guardado · Folio ' + photo.folio : 'Documento guardado', 'mdf-image-preview-img', 'mdf-image-preview', 'mdf-image-preview-name');
+            this.renderImageLibrary('mdf-image-library-list', 'mdf-image-library', isEdit ? id : null, photo.imageUrl);
+        });
+        const mdfImageInput = document.getElementById('mdf-image');
+        if (mdfImageInput) {
+            mdfImageInput.addEventListener('change', () => {
+                this._mobileImageSelection = null;
+                const file = mdfImageInput.files && mdfImageInput.files[0];
+                this.showImagePreview(file, 'mdf-image-preview-img', 'mdf-image-preview', 'mdf-image-preview-name');
+                this.renderImageLibrary('mdf-image-library-list', 'mdf-image-library', isEdit ? id : null, null);
+            });
+        }
+        if (isEdit && d?.imageUrl) {
+            this.showImagePreviewUrl(d.imageUrl, 'Documento actual', 'mdf-image-preview-img', 'mdf-image-preview', 'mdf-image-preview-name');
+        }
 
         var tipoSelect = document.getElementById('mdf-tipoMueble');
         if (isEdit && d?.tipoMueble && tipoSelect) {
@@ -1388,10 +1939,79 @@ const Deliveries = {
             };
             try {
                 const db = firebase.firestore();
+                let folioRef = isEdit ? (d?.folio || '') : '';
+                if (!isEdit) {
+                    data.folio = await this.generateFolio();
+                    folioRef = data.folio;
+                }
+                let imageChanged = false;
+                let newFotoPaths = null;
+                try {
+                    const resolvedFotos = await this.resolveFotoCollection('mobile', folioRef);
+                    if (resolvedFotos) {
+                        newFotoPaths = new Set(resolvedFotos.fotos.map(f => f.path).filter(Boolean));
+                        if (resolvedFotos.fotos.length) {
+                            data.fotosMueble = resolvedFotos.fotos;
+                            if (resolvedFotos.selected) {
+                                data.fotoMuebleUrl = resolvedFotos.selected.url;
+                                data.fotoMueblePath = resolvedFotos.selected.path ? resolvedFotos.selected.path : firebase.firestore.FieldValue.delete();
+                            }
+                        } else if (isEdit) {
+                            data.fotosMueble = firebase.firestore.FieldValue.delete();
+                            data.fotoMuebleUrl = firebase.firestore.FieldValue.delete();
+                            data.fotoMueblePath = firebase.firestore.FieldValue.delete();
+                        }
+                    }
+                } catch (fotoErr) {
+                    if (fotoErr && fotoErr.code === 'too-large') {
+                        showToast(fotoErr.message, 'error');
+                        btn.disabled = false;
+                        btn.textContent = isEdit ? 'Guardar' : 'Crear';
+                        return;
+                    }
+                    console.error('Error uploading furniture photo:', fotoErr);
+                    showToast('No se pudo subir la foto del mueble. Se guardará sin foto.', 'warning');
+                }
+                const mdfFileInput = document.getElementById('mdf-image');
+                const mdfFile = mdfFileInput && mdfFileInput.files && mdfFileInput.files[0];
+                try {
+                    if (mdfFile) {
+                        const uploaded = await this.uploadImageFile(mdfFile, folioRef);
+                        data.imageUrl = uploaded.imageUrl;
+                        data.imagePath = uploaded.imagePath;
+                        imageChanged = true;
+                    } else if (this._mobileImageSelection) {
+                        const reused = await this.prepareReusedImage(this._mobileImageSelection, folioRef);
+                        if (reused) {
+                            data.imageUrl = reused.imageUrl;
+                            if (reused.imagePath) data.imagePath = reused.imagePath;
+                            imageChanged = true;
+                        }
+                    }
+                } catch (imgErr) {
+                    if (imgErr && imgErr.code === 'too-large') {
+                        showToast(imgErr.message, 'error');
+                        btn.disabled = false;
+                        btn.textContent = isEdit ? 'Guardar' : 'Crear';
+                        return;
+                    }
+                    console.error('Error uploading signed document:', imgErr);
+                    showToast('No se pudo subir el documento firmado. Se guardará sin él.', 'warning');
+                }
                 if (isEdit) {
                     await db.collection('deliveries').doc(id).update(data);
+                    if (newFotoPaths) {
+                        const oldPaths = this.getDeliveryFotos(d).map(f => f.path).filter(Boolean);
+                        for (const oldPath of oldPaths) {
+                            if (!newFotoPaths.has(oldPath)) {
+                                try { await firebase.storage().ref(oldPath).delete(); } catch (e) {}
+                            }
+                        }
+                    }
+                    if (imageChanged && d?.imagePath && d.imagePath !== data.imagePath) {
+                        try { await firebase.storage().ref(d.imagePath).delete(); } catch (e) {}
+                    }
                 } else {
-                    data.folio = await this.generateFolio();
                     data.createdAt = firebase.firestore.FieldValue.serverTimestamp();
                     data.createdBy = firebase.auth().currentUser?.uid || '';
                     data.createdByName = window.currentUserData?.displayName || 'Usuario';
