@@ -133,9 +133,9 @@ Object.assign(Dashboard, {
             this.charts.trend.updateOptions({
                 xaxis: { categories: buckets.map(b => b.label) },
                 series: [
-                    { name: 'Total', type: 'area', data: buckets.map(b => Math.round(b.total)) },
-                    { name: 'Contado', data: buckets.map(b => Math.round(b.contado)) },
-                    { name: 'Crédito', data: buckets.map(b => Math.round(b.credito)) }
+                    { name: 'Total', type: 'column', data: buckets.map(b => Math.round(b.total)) },
+                    { name: 'Contado', type: 'line', data: buckets.map(b => Math.round(b.contado)) },
+                    { name: 'Crédito', type: 'line', data: buckets.map(b => Math.round(b.credito)) }
                 ]
             });
         }
@@ -641,14 +641,21 @@ Object.assign(Dashboard, {
             const trendOptions = {
                 chart: { background: 'transparent', type: 'line', fontFamily: 'Inter, sans-serif', height: 380, toolbar: { show: false }, zoom: { enabled: false }, animations: { enabled: true, speed: 950, dynamicAnimation: { enabled: true, speed: 550 } }, dropShadow: { enabled: true, top: 6, left: 0, blur: 12, color: theme === 'dark' ? '#000000' : '#7c3aed', opacity: theme === 'dark' ? 0.45 : 0.20 } },
                 series: [
-                    { name: 'Total', type: 'area', data: [] },
-                    { name: 'Contado', data: [] },
-                    { name: 'Crédito', data: [] }
+                    { name: 'Total', type: 'column', data: [] },
+                    { name: 'Contado', type: 'line', data: [] },
+                    { name: 'Crédito', type: 'line', data: [] }
                 ],
                 colors: ['#4F46E5', '#22C55E', '#F59E0B'],
-                fill: { type: 'gradient', gradient: { shade: 'dark', type: 'vertical', opacityFrom: 0.52, opacityTo: 0.04, stops: [0, 92] } },
-                stroke: { curve: 'smooth', width: [4, 2.5, 2.5], lineCap: 'round' },
-                markers: { size: 0, strokeWidth: 2, strokeColors: theme === 'dark' ? '#0f172a' : '#ffffff', hover: { size: 6, sizeOffset: 2 } },
+                plotOptions: {
+                    bar: {
+                        borderRadius: 10,
+                        borderRadiusApplication: 'end',
+                        columnWidth: '52%'
+                    }
+                },
+                fill: { type: ['gradient', 'solid', 'solid'], gradient: { shade: 'dark', type: 'vertical', opacityFrom: 0.92, opacityTo: 0.55, stops: [0, 100] }, opacity: [0.92, 1, 1] },
+                stroke: { curve: 'smooth', width: [0, 2.5, 2.5], lineCap: 'round' },
+                markers: { size: [0, 4, 4], strokeWidth: 2, strokeColors: theme === 'dark' ? '#0f172a' : '#ffffff', hover: { size: 6, sizeOffset: 2 } },
                 xaxis: { categories: [], labels: { style: { colors: mutedColor, fontFamily: 'Inter, sans-serif' } } },
                 yaxis: { labels: { formatter: v => '$' + Number(v || 0).toLocaleString('en-US'), style: { colors: labelColor, fontFamily: 'Inter, sans-serif' } } },
                 grid: { borderColor: theme === 'dark' ? '#334155' : '#e2e8f0', strokeDashArray: 6, padding: { left: 10, right: 14 } },

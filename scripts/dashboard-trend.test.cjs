@@ -1,0 +1,77 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const root = path.resolve(__dirname, '..');
+const DASHBOARD_PARTS = ['core.js', 'kpis.js', 'analytics.js', 'stats.js', 'detail.js', 'format.js'];
+
+function loadDashboard() {
+    const charts = [];
+    const updates = [];
+    class StubChart {
+        constructor(el, options) {
+            this.el = el;
+            this.options = options;
+            charts.push(this);
+        }
+        render() { return Promise.resolve(); }
+        updateOptions(options) { updates.push(options); Object.assign(this.options, options); }
+        resize() {}
+        destroy() {}
+    }
+    const element = { textContent: '', innerHTML: '', style: {}, dataset: {}, clientWidth: 1200, classList: { add() {}, remove() {} } };
+    const context = vm.createContext({
+        window: { addEventListener() {}, innerWidth: 1280, ApexCharts: StubChart },
+        ApexCharts: StubChart,
+        console, setTimeout, clearTimeout,
+        requestAnimationFrame: fn => fn(),
+        MutationObserver: class { observe() {} disconnect() {} },
+        document: {
+            documentElement: { getAttribute: () => null },
+            getElementById: () => element,
+            createElement: () => ({ style: {}, appendChild() {} }),
+            querySelector: () => null,
+            querySelectorAll: () => [],
+            body: { appendChild() {} },
+            head: { appendChild() {} }
+        }
+    });
+    vm.runInContext(fs.readFileSync(path.join(root, 'public/js/utils.js'), 'utf8'), context, { filename: 'utils.js' });
+    for (const part of DASHBOARD_PARTS) {
+        vm.runInContext(fs.readFileSync(path.join(root, 'public/js/dashboard', part), 'utf8'), context, { filename: part });
+    }
+    return { Dashboard: context.window.Dashboard, charts, updates };
+}
+
+const buckets = [
+    { label: "Ene '26", total: 48200, contado: 18500, credito: 27100 },
+    { label: "Feb '26", total: 55300, contado: 21300, credito: 31900 },
+    { label: "Mar '26", total: 44700, contado: 16200, credito: 26800 }
+];
+
+const arr = value => Array.from(value);
+
+test('La gráfica de tendencia usa barras para Total y conserva las líneas de Contado y Crédito', async () => {
+    const { Dashboard, updates } = loadDashboard();
+    Dashboard._renderToken = {};
+    await Dashboard.initCharts();
+    assert.ok(Dashboard.charts.trend, 'chart de tendencia creado');
+    const initial = Dashboard.charts.trend.options;
+    assert.equal(initial.chart.type, 'line');
+    assert.deepEqual(arr(initial.series.map(s => s.type)), ['column', 'line', 'line']);
+    assert.deepEqual(arr(initial.series.map(s => s.name)), ['Total', 'Contado', 'Crédito']);
+    assert.ok(initial.plotOptions && initial.plotOptions.bar, 'estilo de barras presente');
+    assert.deepEqual(arr(initial.stroke.width), [0, 2.5, 2.5]);
+
+    Dashboard._renderTrend(buckets);
+    const update = updates[updates.length - 1];
+    assert.ok(update, 'updateOptions llamado');
+    assert.deepEqual(arr(update.series.map(s => s.type)), ['column', 'line', 'line']);
+    assert.deepEqual(arr(update.series.map(s => s.name)), ['Total', 'Contado', 'Crédito']);
+    assert.deepEqual(arr(update.series[0].data), [48200, 55300, 44700]);
+    assert.deepEqual(arr(update.series[1].data), [18500, 21300, 16200]);
+    assert.deepEqual(arr(update.series[2].data), [27100, 31900, 26800]);
+    assert.deepEqual(arr(update.xaxis.categories), ["Ene '26", "Feb '26", "Mar '26"]);
+});
