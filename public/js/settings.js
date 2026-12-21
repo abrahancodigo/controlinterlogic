@@ -233,9 +233,9 @@ const Settings = {
     },
 
     async handleLogoUpload(event, logoNumber) {
-        const input = event.target;
-        if (!this._requireWrite()) { input.value = ''; return; }
-        const file = input.files && input.files[0];
+        const input = event && event.target;
+        if (!this._requireWrite()) { if (input) input.value = ''; return; }
+        const file = input && input.files && input.files[0];
         if (!file) return;
 
         if (!file.type.startsWith('image/')) {
