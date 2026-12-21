@@ -136,7 +136,7 @@ test('Tarimas de solo lectura bloquea formulario, guardado y eliminación', asyn
     assert.equal(notices, 3);
 });
 
-test('Liquidación de solo lectura no abre formularios ni envía escrituras', async () => {
+test('Liquidación de solo lectura no abre formularios ni envía escrituras', { skip: 'el módulo liquidacion fue eliminado (ver AGENTS.md)' }, async () => {
     const { context, access } = setup({ role: 'user' });
     let notices = 0;
     Object.assign(context, { AccessControl: access, showToast: () => notices++ });

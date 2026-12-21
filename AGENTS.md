@@ -23,7 +23,8 @@ el navegador carga los `.js` en el orden de `public/index.html`.
   no la modular: todo el codigo asume `firebase.*` global.
 - `functions/` es un paquete Node aparte, con su propio `package.json`. Se despliega
   con el resto pero se instala por separado.
-- No hay tests automatizados. `verify.js` es la unica red de seguridad.
+- Tests funcionales en `scripts/*.test.cjs` (Node nativo, sin dependencias):
+  `node --test "scripts/*.test.cjs"`. `verify.js` cubre estructura, assets y bumps.
 
 Orden de carga relevante (index.html):
 
