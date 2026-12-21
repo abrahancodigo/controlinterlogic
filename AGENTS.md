@@ -29,7 +29,7 @@ Orden de carga relevante (index.html):
 
 ```
 theme.js -> init.js (no defer) -> utils.js -> access.js -> modules.js
-  -> shared/components.js -> dashboard.js -> app.js
+  -> shared/components.js -> dashboard/core -> kpis -> analytics -> stats -> detail -> format -> app.js
   -> auth.js (no defer) -> login3d.js (no defer)
   -> users.js -> settings.js -> deliveries.js
   -> interlogic/core -> render -> filters -> crud -> excel -> routes -> index
