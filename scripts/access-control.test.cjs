@@ -33,17 +33,33 @@ test('Solo lectura no obtiene escritura aunque se configure write', () => {
     assert.equal(context.window.permissions.canDelete, false);
 });
 
-test('Editor escribe en todos los módulos operativos e ignora permisos antiguos', () => {
-    const { access, context } = setup({ role: 'editor', moduleAccess: { tarimas: 'hidden', interlogic: 'read' }, privileges: { exportData: false, manageMetas: false } });
+test('Editor escribe en todos los módulos operativos e ignora moduleAccess antiguo', () => {
+    const { access, context } = setup({ role: 'editor', moduleAccess: { tarimas: 'hidden', interlogic: 'read' } });
     context.document = { getElementById: () => null };
     for (const module of access.modules) {
+        if (module.key === 'users') {
+            assert.equal(access.canView(module.key), false);
+            continue;
+        }
         assert.equal(access.canView(module.key), true);
         access.apply(module.key);
-        assert.equal(context.window.permissions.canEdit, module.key !== 'users');
-        assert.equal(context.window.permissions.canCreate, module.key !== 'users');
+        assert.equal(context.window.permissions.canEdit, true);
+        assert.equal(context.window.permissions.canCreate, true);
         assert.equal(context.window.permissions.canDelete, false);
         assert.equal(context.window.permissions.exportData, true);
     }
+});
+
+test('Privilegios granulares exportData y manageMetas se respetan salvo en admin', () => {
+    const { access, context } = setup({ role: 'editor', privileges: { exportData: false, manageMetas: false } });
+    access.apply('tarimas');
+    assert.equal(context.window.permissions.canEdit, true);
+    assert.equal(context.window.permissions.exportData, false);
+    assert.equal(context.window.permissions.manageMetas, false);
+    const admin = setup({ role: 'admin', privileges: { exportData: false, manageMetas: false } });
+    admin.access.apply('tarimas');
+    assert.equal(admin.context.window.permissions.exportData, true);
+    assert.equal(admin.context.window.permissions.manageMetas, true);
 });
 
 test('Administrador conserva acceso completo a gestión y módulos', () => {
@@ -61,23 +77,39 @@ test('Sin perfil, cuenta inactiva o módulo desconocido no dan acceso', () => {
     assert.equal(setup({ role: 'admin' }).access.canView('inexistente'), false);
 });
 
-test('La navegación permite consultar Usuarios y Configuraciones a todos los roles', async () => {
-    for (const role of ['user', 'editor', 'admin']) {
+test('Configuraciones es consultable por todos los roles; Usuarios solo por admin', async () => {
+    const loadWithRegistry = async (role, moduleName) => {
         const { context, access } = setup({ role });
         const loaded = [];
-        Object.assign(context, { AccessControl: access, showToast: () => assert.fail('No debe bloquear el acceso') });
-        context.window.Users = { render: async () => loaded.push('users') };
-        context.window.Settings = { init: async () => loaded.push('settings') };
+        let blocked = 0;
+        vm.runInContext(read('modules'), context);
+        context.window.ModuleRegistry.register({ key: 'settings', label: 'Config', render: async () => { loaded.push('settings'); }, cleanup() {} });
+        context.window.ModuleRegistry.register({ key: 'users', label: 'Usuarios', render: async () => { loaded.push('users'); }, cleanup() {} });
+        Object.assign(context, { AccessControl: access, showToast: () => blocked++ });
+        context.window.Settings = { init: async () => {} };
+        context.window.Users = { render: async () => {} };
         vm.runInContext(read('app'), context);
         const app = context.window.App;
         app.updateBottomNavActive = () => {};
-        await app.loadModule('users');
-        await app.loadModule('settings');
-        assert.deepEqual(loaded, ['users', 'settings']);
+        await app.loadModule(moduleName);
+        return { loaded, blocked };
+    };
+    for (const role of ['user', 'editor', 'admin']) {
+        const { loaded, blocked } = await loadWithRegistry(role, 'settings');
+        assert.equal(blocked, 0, role);
+        assert.deepEqual(loaded, ['settings'], role);
     }
+    for (const role of ['user', 'editor']) {
+        const { loaded, blocked } = await loadWithRegistry(role, 'users');
+        assert.equal(blocked, 1, role);
+        assert.deepEqual(loaded, [], role);
+    }
+    const adminUsers = await loadWithRegistry('admin', 'users');
+    assert.equal(adminUsers.blocked, 0);
+    assert.deepEqual(adminUsers.loaded, ['users']);
 });
 
-test('Menús de escritorio y móvil muestran todos los módulos al lector', () => {
+test('Menús de escritorio y móvil ocultan Usuarios al lector y muestran el resto', () => {
     const { context, access } = setup({ role: 'user', moduleAccess: { interlogic: 'hidden' } });
     const nodes = ['tarimas', 'interlogic', 'users'].flatMap(module => [true, false].map(sidebar => ({
         dataset: { module }, textContent: module, style: {}, getAttribute: () => module,
@@ -85,10 +117,10 @@ test('Menús de escritorio y móvil muestran todos los módulos al lector', () =
     })));
     context.document = { getElementById: () => null, querySelectorAll: () => nodes };
     access.syncNavigation();
-    assert.equal(nodes[0].style.display, '');
-    assert.equal(nodes[1].style.display, '');
-    for (const node of nodes) assert.equal(node.style.display, '');
-    context.window.currentUserData = { role: 'admin' };
+    for (const node of nodes) {
+        assert.equal(node.style.display, node.dataset.module === 'users' ? 'none' : '');
+    }
+    context.Auth.userData = { role: 'admin' };
     access.syncNavigation();
     for (const node of nodes) assert.equal(node.style.display, '');
 });
