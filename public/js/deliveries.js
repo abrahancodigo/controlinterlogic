@@ -637,12 +637,14 @@ const Deliveries = {
         const state = this._fotoCollections && this._fotoCollections[key];
         if (!state) return;
         const files = Array.from(input.files || []);
+        let firstNewId = null;
         files.forEach(file => {
             if (!file || (file.type && !file.type.startsWith('image/'))) return;
             const id = 'f' + (++this._fotoItemSeq);
             state.items.push({ id, kind: 'file', file, previewUrl: URL.createObjectURL(file) });
-            if (!state.selectedId) state.selectedId = id;
+            if (!firstNewId) firstNewId = id;
         });
+        if (firstNewId) state.selectedId = firstNewId;
         input.value = '';
         this.renderFotoCollection(key);
     },
@@ -749,6 +751,22 @@ const Deliveries = {
         };
     },
 
+    async normalizeImageBlob(blob) {
+        if (!blob || !blob.size) return blob;
+        if (blob.type && blob.type.startsWith('image/')) return blob;
+        try {
+            const bytes = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
+            let type = '';
+            if (bytes[0] === 0xFF && bytes[1] === 0xD8) type = 'image/jpeg';
+            else if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4E && bytes[3] === 0x47) type = 'image/png';
+            else if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) type = 'image/webp';
+            else if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) type = 'image/gif';
+            return type ? new Blob([blob], { type }) : blob;
+        } catch (e) {
+            return blob;
+        }
+    },
+
     async prepareReusedImage(source, folioRef) {
         if (!source || !source.imageUrl) return null;
         const storage = firebase.storage();
@@ -757,9 +775,16 @@ const Deliveries = {
             const safeExt = /^[a-z0-9]+$/.test(ext) ? ext : 'jpg';
             const folioPart = String(folioRef || 'foto').replace(/[^a-zA-Z0-9_-]/g, '_') || 'foto';
             try {
-                const blob = await storage.ref(source.imagePath).getBlob();
+                let blob = await this.fetchImageBlob(source.imageUrl);
+                if (!blob) {
+                    const freshUrl = await storage.ref(source.imagePath).getDownloadURL();
+                    blob = await this.fetchImageBlob(freshUrl);
+                }
+                if (!blob) return { imageUrl: source.imageUrl };
+                blob = await this.normalizeImageBlob(blob);
                 const fileName = `deliveries/${folioPart}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${safeExt}`;
-                const snap = await storage.ref(fileName).put(blob, { contentType: blob.type || 'image/jpeg' });
+                const contentType = blob.type && blob.type.startsWith('image/') ? blob.type : 'image/jpeg';
+                const snap = await storage.ref(fileName).put(blob, { contentType });
                 return { imageUrl: await snap.ref.getDownloadURL(), imagePath: fileName };
             } catch (e) {
                 console.error('Error copying reused image:', e);
@@ -790,21 +815,180 @@ const Deliveries = {
         return null;
     },
 
-    async imageForPrint(url) {
-        if (!url || url.startsWith('data:')) return url || '';
+    async fetchImageBlob(url) {
+        if (!url) return null;
         try {
-            const res = await fetch(url, { mode: 'cors' });
-            if (!res.ok) return url;
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 30000);
+            let res;
+            try {
+                res = await fetch(url, { mode: 'cors', cache: 'no-store', signal: controller.signal });
+            } finally {
+                clearTimeout(timer);
+            }
+            if (!res.ok) return null;
             const blob = await res.blob();
-            return await new Promise((resolve) => {
-                const reader = new FileReader();
-                reader.onload = () => resolve(reader.result);
-                reader.onerror = () => resolve(url);
-                reader.readAsDataURL(blob);
-            });
+            return blob && blob.size ? blob : null;
         } catch (e) {
-            return url;
+            return null;
         }
+    },
+
+    blobToDataUrl(blob, fallback) {
+        return new Promise((resolve) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => resolve(fallback || '');
+            reader.readAsDataURL(blob);
+        });
+    },
+
+    async blobToPrintDataUrl(blob, fallback) {
+        if (!blob || !blob.size) return fallback || '';
+        blob = await this.normalizeImageBlob(blob);
+        let objectUrl = '';
+        try {
+            objectUrl = URL.createObjectURL(blob);
+            const dataUrl = await new Promise((resolve, reject) => {
+                const img = new Image();
+                img.onload = () => {
+                    try {
+                        const srcW = img.naturalWidth || img.width;
+                        const srcH = img.naturalHeight || img.height;
+                        if (!srcW || !srcH) return reject(new Error('empty image'));
+                        const maxSide = 1400;
+                        const scale = Math.min(1, maxSide / Math.max(srcW, srcH));
+                        const width = Math.max(1, Math.round(srcW * scale));
+                        const height = Math.max(1, Math.round(srcH * scale));
+                        const canvas = document.createElement('canvas');
+                        canvas.width = width;
+                        canvas.height = height;
+                        const ctx = canvas.getContext('2d');
+                        if (!ctx) return reject(new Error('canvas unavailable'));
+                        ctx.fillStyle = '#ffffff';
+                        ctx.fillRect(0, 0, width, height);
+                        ctx.drawImage(img, 0, 0, width, height);
+                        resolve(canvas.toDataURL('image/jpeg', 0.86));
+                    } catch (e) {
+                        reject(e);
+                    }
+                };
+                img.onerror = () => reject(new Error('image decode failed'));
+                img.src = objectUrl;
+            });
+            if (dataUrl && dataUrl.startsWith('data:image/')) return dataUrl;
+        } catch (e) {
+        } finally {
+            if (objectUrl) {
+                try { URL.revokeObjectURL(objectUrl); } catch (e) {}
+            }
+        }
+        if (blob.type && blob.type.startsWith('image/')) return this.blobToDataUrl(blob, fallback);
+        return fallback || '';
+    },
+
+    imageUrlToDataUrl(url) {
+        return new Promise((resolve) => {
+            if (!url) return resolve('');
+            const img = new Image();
+            img.crossOrigin = 'anonymous';
+            let settled = false;
+            const timer = setTimeout(() => finish(''), 30000);
+            const finish = (value) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                resolve(value);
+            };
+            img.onload = () => {
+                try {
+                    const srcW = img.naturalWidth || img.width;
+                    const srcH = img.naturalHeight || img.height;
+                    if (!srcW || !srcH) return finish('');
+                    const maxSide = 1400;
+                    const scale = Math.min(1, maxSide / Math.max(srcW, srcH));
+                    const width = Math.max(1, Math.round(srcW * scale));
+                    const height = Math.max(1, Math.round(srcH * scale));
+                    const canvas = document.createElement('canvas');
+                    canvas.width = width;
+                    canvas.height = height;
+                    const ctx = canvas.getContext('2d');
+                    if (!ctx) return finish('');
+                    ctx.fillStyle = '#ffffff';
+                    ctx.fillRect(0, 0, width, height);
+                    ctx.drawImage(img, 0, 0, width, height);
+                    const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+                    finish(dataUrl && dataUrl.startsWith('data:image/') ? dataUrl : '');
+                } catch (e) {
+                    finish('');
+                }
+            };
+            img.onerror = () => finish('');
+            img.src = url;
+        });
+    },
+
+    getFotoForPrint(delivery) {
+        if (!delivery) return { url: '', path: '' };
+        const fotos = this.getDeliveryFotos(delivery);
+        if (delivery.fotoMuebleUrl) {
+            const match = fotos.find(f => f.url === delivery.fotoMuebleUrl);
+            const path = delivery.fotoMueblePath || (match && match.path) || '';
+            return { url: delivery.fotoMuebleUrl, path };
+        }
+        const first = fotos[0] || null;
+        return first ? { url: first.url, path: delivery.fotoMueblePath || first.path || '' } : { url: '', path: '' };
+    },
+
+    waitForImages(root) {
+        if (!root) return Promise.resolve();
+        return Promise.all(Array.from(root.querySelectorAll('img')).map(img => new Promise((resolve) => {
+            const done = () => {
+                if (img.decode) img.decode().then(resolve).catch(resolve);
+                else resolve();
+            };
+            if (img.complete) done();
+            else {
+                img.onload = done;
+                img.onerror = resolve;
+            }
+        })));
+    },
+
+    async imageForPrint(url, path) {
+        if (!url || url.startsWith('data:')) return url || '';
+        const blob = await this.fetchImageBlob(url);
+        if (blob) {
+            const converted = await this.blobToPrintDataUrl(blob, '');
+            if (converted) return converted;
+        }
+        const candidatePaths = [];
+        if (path) candidatePaths.push(path);
+        const urlPathMatch = url.match(/\/o\/([^?#]+)/);
+        if (urlPathMatch) {
+            try {
+                const extracted = decodeURIComponent(urlPathMatch[1]);
+                if (extracted && !candidatePaths.includes(extracted)) candidatePaths.push(extracted);
+            } catch (e) {}
+        }
+        if (window.firebase && firebase.storage) {
+            for (const candidate of candidatePaths) {
+                try {
+                    const freshUrl = await firebase.storage().ref(candidate).getDownloadURL();
+                    if (!freshUrl) continue;
+                    const freshBlob = await this.fetchImageBlob(freshUrl);
+                    if (freshBlob) {
+                        const converted = await this.blobToPrintDataUrl(freshBlob, '');
+                        if (converted) return converted;
+                    }
+                } catch (e) {
+                    console.error('Error reading photo from storage for PDF:', e);
+                }
+            }
+        }
+        const viaImg = await this.imageUrlToDataUrl(url);
+        if (viaImg) return viaImg;
+        return url;
     },
 
     hideImagePreview(containerId) {
@@ -1047,7 +1231,8 @@ const Deliveries = {
                 z-index: 10;
             ">✕</button>
             <div style="max-width: 90vw; max-height: 90vh; text-align: center;">
-                <img src="${imageUrl}" style="max-width: 100%; max-height: 85vh; border-radius: 0.5rem;" alt="Imagen de entrega ${sanitizeHTML(delivery.folio || '')}">
+                <img src="${imageUrl}" style="max-width: 100%; max-height: 85vh; border-radius: 0.5rem;" alt="Imagen de entrega ${sanitizeHTML(delivery.folio || '')}" onerror="this.style.display='none';var ilErr=document.getElementById('delivery-image-error');if(ilErr)ilErr.style.display='block';">
+                <p id="delivery-image-error" style="display: none; color: #fca5a5; margin-top: 1rem; font-size: 1rem;">No se pudo cargar la imagen. El archivo puede haber sido eliminado; vuelve a subirlo desde Editar.</p>
                 <p style="color: white; margin-top: 1rem; font-size: 1.1rem;">
                     📦 Entrega: <strong>${sanitizeHTML(delivery.folio || delivery.id.substring(0, 8).toUpperCase())}</strong>
                 </p>
@@ -1126,13 +1311,15 @@ const Deliveries = {
                 ${fotoSrc ? `
                 <div style="margin-bottom: 1.5rem;">
                     <strong>Foto del mueble:</strong><br>
-                    <img src="${fotoSrc}" alt="Foto del mueble ${sanitizeHTML(delivery.folio || '')}" style="max-width: 100%; max-height: 320px; border-radius: 0.5rem; margin-top: 0.5rem; cursor: pointer; border: 1px solid var(--border-color, #e5e7eb);" onclick="Deliveries.viewImage('${deliveryId}', 'fotoMuebleUrl')">
+                    <img src="${fotoSrc}" alt="Foto del mueble ${sanitizeHTML(delivery.folio || '')}" style="max-width: 100%; max-height: 320px; border-radius: 0.5rem; margin-top: 0.5rem; cursor: pointer; border: 1px solid var(--border-color, #e5e7eb);" onclick="Deliveries.viewImage('${deliveryId}', 'fotoMuebleUrl')" onerror="this.style.display='none';var ilFotoErr=document.getElementById('delivery-foto-error-${deliveryId}');if(ilFotoErr)ilFotoErr.style.display='block';">
+                    <p id="delivery-foto-error-${deliveryId}" style="display: none; color: var(--danger, #dc2626); margin-top: 0.5rem; font-size: 0.9rem;">No se pudo cargar la foto del mueble.</p>
                 </div>` : ''}
 
                 ${imageSrc ? `
                 <div style="margin-bottom: 1.5rem;">
                     <strong>Documento firmado:</strong><br>
-                    <img src="${imageSrc}" alt="Documento firmado ${sanitizeHTML(delivery.folio || '')}" style="max-width: 100%; max-height: 320px; border-radius: 0.5rem; margin-top: 0.5rem; cursor: pointer; border: 1px solid var(--border-color, #e5e7eb);" onclick="Deliveries.viewImage('${deliveryId}')">
+                    <img src="${imageSrc}" alt="Documento firmado ${sanitizeHTML(delivery.folio || '')}" style="max-width: 100%; max-height: 320px; border-radius: 0.5rem; margin-top: 0.5rem; cursor: pointer; border: 1px solid var(--border-color, #e5e7eb);" onclick="Deliveries.viewImage('${deliveryId}')" onerror="this.style.display='none';var ilDocErr=document.getElementById('delivery-doc-error-${deliveryId}');if(ilDocErr)ilDocErr.style.display='block';">
+                    <p id="delivery-doc-error-${deliveryId}" style="display: none; color: var(--danger, #dc2626); margin-top: 0.5rem; font-size: 0.9rem;">No se pudo cargar el documento firmado. Vuelve a subirlo desde Editar.</p>
                 </div>` : ''}
                 
                 <div style="display: flex; gap: 1rem; margin-top: 2rem; flex-wrap: wrap;">
@@ -1445,7 +1632,7 @@ const Deliveries = {
                         }
                     }
                 }
-                if (delivery.imagePath && delivery.imagePath !== updatedData.imagePath && !deleteImageFlag) {
+                if (updatedData.imagePath && delivery.imagePath && delivery.imagePath !== updatedData.imagePath && !deleteImageFlag) {
                     try { await firebase.storage().ref(delivery.imagePath).delete(); } catch (e) {}
                 }
 
@@ -1532,8 +1719,9 @@ const Deliveries = {
         const companyName = settings.companyName || 'DALSE';
         const mainLogo = sanitizeHTML(settings.logo1 || '').replace(/"/g, '&quot;');
         const secondaryLogo = sanitizeHTML(settings.logo2 || '').replace(/"/g, '&quot;');
-        const printFotoUrl = delivery.fotoMuebleUrl || ((this.getDeliveryFotos(delivery)[0] || {}).url) || '';
-        const deliveryImageRaw = printFotoUrl ? await this.imageForPrint(sanitizeUrl(printFotoUrl) || '') : '';
+        const printFoto = this.getFotoForPrint(delivery);
+        const printFotoSafeUrl = sanitizeUrl(printFoto.url) || '';
+        const deliveryImageRaw = printFotoSafeUrl ? await this.imageForPrint(printFotoSafeUrl, printFoto.path) : '';
         const deliveryImage = deliveryImageRaw ? deliveryImageRaw.replace(/&/g, '&amp;').replace(/"/g, '&quot;') : '';
 
         const renderPrintDoc = (fotoMaxHeight) => `
@@ -1575,7 +1763,7 @@ const Deliveries = {
                 <div style="margin-bottom: 20px; break-inside: avoid;">
                     <h2 style="font-size: 13px; border-bottom: 1px solid #cbd5e1; padding-bottom: 8px; margin-bottom: 10px; text-transform: uppercase; letter-spacing: 1px; color: #173b63;">Foto del mueble</h2>
                     <div style="text-align: center; background: #f9f9f9; border: 1px solid #eee; border-radius: 8px; padding: 10px; height: ${fotoMaxHeight}px; box-sizing: border-box; display: flex; align-items: center; justify-content: center;">
-                        <img src="${deliveryImage}" alt="Foto del mueble" style="display: block; max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 4px;">
+                        <img src="${deliveryImage}" alt="Foto del mueble" style="display: block; width: auto; height: auto; max-width: 100%; max-height: ${Math.max(40, fotoMaxHeight - 20)}px; object-fit: contain; border-radius: 4px;">
                     </div>
                 </div>` : ''}
 
@@ -1636,16 +1824,7 @@ const Deliveries = {
         }
         printArea.innerHTML = printHtml;
 
-        await Promise.all(Array.from(printArea.querySelectorAll('img')).map(logoImg =>
-            new Promise((resolve) => {
-                if (logoImg.complete) {
-                    resolve();
-                } else {
-                    logoImg.onload = resolve;
-                    logoImg.onerror = resolve;
-                }
-            })
-        ));
+        await this.waitForImages(printArea);
 
         this.closeAllModals();
         // Create preview modal
@@ -1752,16 +1931,7 @@ const Deliveries = {
                 pdfWrapper.appendChild(pdfSource);
                 document.body.appendChild(pdfWrapper);
 
-                await Promise.all(Array.from(pdfSource.querySelectorAll('img')).map(img =>
-                    new Promise((resolve) => {
-                        if (img.complete) {
-                            resolve();
-                        } else {
-                            img.onload = resolve;
-                            img.onerror = resolve;
-                        }
-                    })
-                ));
+                await this.waitForImages(pdfSource);
 
                 const folio = delivery.folio || delivery.id.substring(0, 8).toUpperCase();
 
