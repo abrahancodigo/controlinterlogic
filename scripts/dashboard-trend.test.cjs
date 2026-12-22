@@ -95,6 +95,9 @@ test('La gráfica de tendencia usa barras para Total y conserva las líneas de C
     assert.equal(initial.dataLabels.formatter(51000, { seriesIndex: 2, dataPointIndex: 0, w: fakeW(holeD) }), '');
     const clearD = [[55000], [15000], [40000]];
     assert.equal(initial.dataLabels.formatter(40000, { seriesIndex: 2, dataPointIndex: 0, w: fakeW(clearD) }), 'Crédito $40,000');
+    const allCashD = [[60000], [58000], [2000]];
+    assert.equal(initial.dataLabels.formatter(58000, { seriesIndex: 1, dataPointIndex: 0, w: fakeW(allCashD) }), '');
+    assert.equal(initial.dataLabels.formatter(2000, { seriesIndex: 2, dataPointIndex: 0, w: fakeW(allCashD) }), 'Crédito $2,000');
 
     const { context } = loadDashboard();
     context.window.innerWidth = 390;
@@ -109,8 +112,15 @@ test('La gráfica de tendencia usa barras para Total y conserva las líneas de C
     assert.equal(mobileLabels.formatter(52200, { seriesIndex: 2, dataPointIndex: 0, w: fakeW(adv) }), '');
     const holeM = [[58000], [7000], [51000]];
     assert.equal(mobileLabels.formatter(51000, { seriesIndex: 2, dataPointIndex: 0, w: fakeW(holeM) }), '');
+    assert.equal(mobileLabels.formatter(58000, { seriesIndex: 0, dataPointIndex: 0, w: fakeW(holeM) }), 'Total Grl');
+    assert.equal(mobileLabels.formatter(55300, { seriesIndex: 0, dataPointIndex: 0, w: fakeW(adv) }), 'Total Grl');
     const clearM = [[55000], [16000], [39000]];
     assert.deepEqual(arr(mobileLabels.formatter(39000, { seriesIndex: 2, dataPointIndex: 0, w: fakeW(clearM) })), ['Crédito', '$39,000']);
+    assert.deepEqual(arr(mobileLabels.formatter(55000, { seriesIndex: 0, dataPointIndex: 0, w: fakeW(clearM) })), ['Total Grl', '$55,000']);
+    const midM = [[58000], [12000], [46000]];
+    assert.equal(mobileLabels.formatter(58000, { seriesIndex: 0, dataPointIndex: 0, w: fakeW(midM) }), 'Total Grl');
+    assert.deepEqual(arr(mobileLabels.formatter(46000, { seriesIndex: 2, dataPointIndex: 0, w: fakeW(midM) })), ['Crédito', '$46,000']);
+    assert.deepEqual(arr(mobileLabels.formatter(12000, { seriesIndex: 1, dataPointIndex: 0, w: fakeW(midM) })), ['Contado', '$12,000']);
 
     Dashboard._renderTrend(buckets);
     const update = updates[updates.length - 1];

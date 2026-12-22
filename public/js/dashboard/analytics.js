@@ -146,8 +146,8 @@ Object.assign(Dashboard, {
         const box = document.getElementById('dash-trend-table');
         if (!box || !this._trendMonths) return;
         box.innerHTML = `<div class="table-container" style="overflow-x:auto;"><table class="data-table" style="font-size:0.85rem;">
-            <thead><tr><th>Mes</th><th style="text-align:right;">Ventas</th><th style="text-align:right;">Entregas</th></tr></thead>
-            <tbody>${this._trendMonths.map(b => `<tr><td>${b.label}</td><td style="text-align:right;">${this.formatMoney(b.total)}</td><td style="text-align:right;">${b.count}</td></tr>`).join('')}</tbody>
+            <thead><tr><th>Mes</th><th style="text-align:right;">Ventas</th><th style="text-align:right;">Contado</th><th style="text-align:right;">Crédito</th><th style="text-align:right;">Entregas</th></tr></thead>
+            <tbody>${this._trendMonths.map(b => `<tr><td>${b.label}</td><td style="text-align:right;">${this.formatMoney(b.total)}</td><td style="text-align:right;">${this.formatMoney(b.contado)}</td><td style="text-align:right;">${this.formatMoney(b.credito)}</td><td style="text-align:right;">${b.count}</td></tr>`).join('')}</tbody>
         </table></div>`;
     },
 
@@ -668,22 +668,32 @@ Object.assign(Dashboard, {
                     formatter: (val, opts) => {
                         if (val == null) return '';
                         const amount = '$' + Math.round(Number(val) || 0).toLocaleString('en-US');
+                        const isMobile = window.innerWidth <= 768;
                         const name = opts.seriesIndex === 0 ? 'Total Grl' : (opts.seriesIndex === 1 ? 'Contado' : 'Crédito');
                         const g = opts.w && opts.w.globals;
                         const yr = g ? (Array.isArray(g.yRange) ? g.yRange[0] : g.yRange) : 0;
-                        if (g && g.gridHeight && yr > 0 && opts.seriesIndex > 0) {
-                            const minY = (Array.isArray(g.minYArr) ? g.minYArr[0] : g.minYArr) || 0;
-                            const scaleY = g.gridHeight / yr;
-                            const pixelY = v => g.gridHeight - (v - minY) * scaleY;
-                            const isMobile = window.innerWidth <= 768;
-                            const totalGap = opts.seriesIndex === 2 ? (isMobile ? 58 : 35) : (isMobile ? 34 : 26);
-                            const total = g.series && g.series[0] ? g.series[0][opts.dataPointIndex] : null;
-                            if (total != null && pixelY(val) - pixelY(total) < totalGap) return '';
-                            const otherIdx = opts.seriesIndex === 1 ? 2 : 1;
-                            const other = g.series && g.series[otherIdx] ? g.series[otherIdx][opts.dataPointIndex] : null;
-                            if (opts.seriesIndex === 2 && other != null && Math.abs(pixelY(val) - pixelY(other)) < (isMobile ? 34 : 26)) return '';
+                        if (!g || !g.gridHeight || yr <= 0 || !g.series || !g.series.length) {
+                            return isMobile ? [name, amount] : name + ' ' + amount;
                         }
-                        return window.innerWidth <= 768 ? [name, amount] : name + ' ' + amount;
+                        const minY = (Array.isArray(g.minYArr) ? g.minYArr[0] : g.minYArr) || 0;
+                        const pixelY = v => g.gridHeight - (v - minY) * (g.gridHeight / yr);
+                        const total = g.series[0] ? g.series[0][opts.dataPointIndex] : null;
+                        if (opts.seriesIndex === 0) {
+                            if (!isMobile) return 'Total Grl ' + amount;
+                            const contado = g.series[1] ? g.series[1][opts.dataPointIndex] : null;
+                            const credito = g.series[2] ? g.series[2][opts.dataPointIndex] : null;
+                            if (total == null || total <= 0 || contado == null || credito == null) return [name, amount];
+                            const gapC = pixelY(credito) - pixelY(total);
+                            const gapK = pixelY(contado) - pixelY(total);
+                            return (gapC < 59 || gapK < 59) ? 'Total Grl' : [name, amount];
+                        }
+                        const gapToTotal = total != null ? pixelY(val) - pixelY(total) : null;
+                        if (gapToTotal != null && gapToTotal < (isMobile ? 34 : 35)) return '';
+                        if (opts.seriesIndex === 2) {
+                            const other = g.series[1] ? g.series[1][opts.dataPointIndex] : null;
+                            if (other != null && Math.abs(pixelY(val) - pixelY(other)) < (isMobile ? 34 : 26)) return '';
+                        }
+                        return isMobile ? [name, amount] : name + ' ' + amount;
                     },
                     style: { fontSize: window.innerWidth <= 768 ? '10px' : '11px', fontWeight: 800, fontFamily: 'Inter, sans-serif', colors: ['#4338CA', '#15803D', '#B45309'] },
                     background: { enabled: true, foreColor: '#ffffff', borderRadius: 5, padding: 3, opacity: 1, borderWidth: 0, dropShadow: { enabled: false } },
