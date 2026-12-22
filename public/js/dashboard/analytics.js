@@ -139,106 +139,7 @@ Object.assign(Dashboard, {
                 ]
             });
         }
-        requestAnimationFrame(() => {
-            this._resizeCharts();
-            this._renderTrendLabels();
-        });
-        setTimeout(() => {
-            this._renderTrendLabels();
-        }, 750);
-    },
-
-    _renderTrendLabels() {
-        const el = document.getElementById('dash-trend-chart');
-        const chart = this.charts && this.charts.trend;
-        if (!el || !chart || !chart.w) return;
-        const g = chart.w.globals;
-        const svg = el.querySelector('.apexcharts-svg');
-        const inner = svg && svg.querySelector('.apexcharts-inner');
-        if (!svg || !inner || !g || !g.series || !g.series.length) return;
-        const prev = inner.querySelector('.trend-labels');
-        if (prev) prev.remove();
-        const gridEl = el.querySelector('.apexcharts-grid');
-        const innerRect = inner.getBoundingClientRect();
-        if (!gridEl) return;
-        const gridRect = gridEl.getBoundingClientRect();
-        const isMobile = window.innerWidth <= 768;
-        const names = ['Total Grl', 'Contado', 'Crédito'];
-        const colors = ['#4338CA', '#15803D', '#B45309'];
-        const fs = isMobile ? 10 : 11;
-        const ph = isMobile ? 20 : 16;
-        const pad = 3;
-        const gridW = gridRect.width, gridH = gridRect.height;
-        const offX = gridRect.left - innerRect.left, offY = gridRect.top - innerRect.top;
-        const n = g.series[0] ? g.series[0].length : 0;
-        if (!n || !gridW || !gridH) return;
-        const minY = (Array.isArray(g.minYArr) ? g.minYArr[0] : g.minYArr) || 0;
-        const yr = Array.isArray(g.yRange) ? g.yRange[0] : g.yRange;
-        if (!yr) return;
-        const py = v => gridH - (v - minY) * (gridH / yr);
-        const catW = gridW / n;
-        const xs = [];
-        for (let i = 0; i < n; i++) xs.push(catW * (i + 0.5));
-        const canvas = document.createElement('canvas').getContext('2d');
-        canvas.font = '800 ' + fs + 'px Inter, sans-serif';
-        const measure = t => Math.ceil(canvas.measureText(t).width) + 8;
-        const labels = [];
-        for (let i = 0; i < n; i++) {
-            const group = [];
-            for (let s = 0; s < 3; s++) {
-                const v = g.series[s] ? g.series[s][i] : null;
-                if (v == null) continue;
-                const text = names[s] + ' $' + Math.round(v).toLocaleString('en-US');
-                group.push({ month: i, s, v, py: py(v), text, w: measure(text), color: colors[s], cx: xs[i], top: 0 });
-            }
-            group.sort((a, b) => a.py - b.py);
-            let y = Math.max(1, group[0].py - ph - 5);
-            for (const l of group) { l.top = y; y += ph + pad; }
-            const bottom = y - pad;
-            if (bottom > gridH - 1) {
-                const shift = bottom - (gridH - 1);
-                for (const l of group) l.top = Math.max(1, l.top - shift);
-            }
-            labels.push(...group);
-        }
-        const ov = (a, b) => a.cx - a.w / 2 < b.cx + b.w / 2 + pad && a.cx + a.w / 2 + pad > b.cx - b.w / 2 && a.top < b.top + ph + pad && a.top + ph + pad > b.top;
-        for (let pass = 0; pass < 80; pass++) {
-            let moved = false;
-            for (let a = 0; a < labels.length; a++) {
-                for (let b = a + 1; b < labels.length; b++) {
-                    const A = labels[a], B = labels[b];
-                    if (!ov(A, B) || A.month === B.month) continue;
-                    const dA = Math.abs(A.cx - xs[A.month]), dB = Math.abs(B.cx - xs[B.month]);
-                    const mover = dA < dB ? B : (dB < dA ? A : (A.cx >= B.cx ? A : B));
-                    const other = mover === A ? B : A;
-                    const dir = mover.cx >= other.cx ? 1 : -1;
-                    const lo = mover.w / 2 + 2, hi = gridW - mover.w / 2 - 2;
-                    const next = Math.max(lo, Math.min(hi, mover.cx + dir * 4));
-                    if (next === mover.cx) continue;
-                    mover.cx = next;
-                    moved = true;
-                }
-            }
-            if (!moved) break;
-        }
-        const NS = 'http://www.w3.org/2000/svg';
-        const layer = document.createElementNS(NS, 'g');
-        layer.setAttribute('class', 'trend-labels');
-        for (const l of labels) {
-            const rx = Math.round(offX + l.cx - l.w / 2), ry = Math.round(offY + l.top);
-            const rect = document.createElementNS(NS, 'rect');
-            rect.setAttribute('x', rx); rect.setAttribute('y', ry);
-            rect.setAttribute('width', l.w); rect.setAttribute('height', ph);
-            rect.setAttribute('rx', 5); rect.setAttribute('fill', l.color);
-            layer.appendChild(rect);
-            const text = document.createElementNS(NS, 'text');
-            text.setAttribute('x', Math.round(offX + l.cx)); text.setAttribute('y', ry + ph - (isMobile ? 6 : 4));
-            text.setAttribute('text-anchor', 'middle'); text.setAttribute('fill', '#fff');
-            text.setAttribute('font-family', 'Inter, sans-serif'); text.setAttribute('font-size', fs + 'px'); text.setAttribute('font-weight', '800');
-            text.textContent = l.text;
-            layer.appendChild(text);
-        }
-        inner.appendChild(layer);
+        requestAnimationFrame(() => this._resizeCharts());
     },
 
     _renderTrendTable() {
@@ -780,10 +681,7 @@ Object.assign(Dashboard, {
 
         // — Mobile resize handling: ResizeObserver + orientationchange
         const _debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
-        const _handleChartResize = _debounce(() => {
-            this._resizeCharts();
-            setTimeout(() => this._renderTrendLabels(), 260);
-        }, 120);
+        const _handleChartResize = _debounce(() => { this._resizeCharts(); }, 120);
         if (window.ResizeObserver) {
             const roTarget = document.querySelector('.dash') || document.getElementById('content-area');
             if (roTarget) {

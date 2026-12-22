@@ -68,7 +68,7 @@ test('La gráfica de tendencia usa barras para Total y conserva las líneas de C
 
     assert.equal(initial.dataLabels.enabled, false);
     assert.equal(initial.chart.height, 420);
-    assert.equal(typeof Dashboard._renderTrendLabels, 'function');
+    assert.equal(typeof Dashboard._renderTrendLabels, 'undefined', 'sin etiquetas fijas');
 
     const { context } = loadDashboard();
     context.window.innerWidth = 390;
@@ -85,5 +85,4 @@ test('La gráfica de tendencia usa barras para Total y conserva las líneas de C
     assert.deepEqual(arr(update.series[1].data), [18500, 21300, 16200]);
     assert.deepEqual(arr(update.series[2].data), [27100, 31900, 26800]);
     assert.deepEqual(arr(update.xaxis.categories), ["Ene '26", "Feb '26", "Mar '26"]);
-    assert.doesNotThrow(() => Dashboard._renderTrendLabels(), 'sin SVG no falla');
 });
