@@ -650,7 +650,8 @@ Object.assign(Dashboard, {
                     bar: {
                         borderRadius: 10,
                         borderRadiusApplication: 'end',
-                        columnWidth: '52%'
+                        columnWidth: '52%',
+                        dataLabels: { position: 'top' }
                     }
                 },
                 fill: { type: ['gradient', 'solid', 'solid'], gradient: { shade: 'dark', type: 'vertical', opacityFrom: 0.92, opacityTo: 0.55, stops: [0, 100] }, opacity: [0.92, 1, 1] },
@@ -658,9 +659,22 @@ Object.assign(Dashboard, {
                 markers: { size: [0, 4, 4], strokeWidth: 2, strokeColors: theme === 'dark' ? '#0f172a' : '#ffffff', hover: { size: 6, sizeOffset: 2 } },
                 xaxis: { categories: [], labels: { style: { colors: mutedColor, fontFamily: 'Inter, sans-serif' } } },
                 yaxis: { labels: { formatter: v => '$' + Number(v || 0).toLocaleString('en-US'), style: { colors: labelColor, fontFamily: 'Inter, sans-serif' } } },
-                grid: { borderColor: theme === 'dark' ? '#334155' : '#e2e8f0', strokeDashArray: 6, padding: { left: 10, right: 14 } },
+                grid: { borderColor: theme === 'dark' ? '#334155' : '#e2e8f0', strokeDashArray: 6, padding: { top: 28, left: 10, right: 14 } },
                 legend: { position: 'top', horizontalAlign: 'right', labels: { colors: labelColor }, fontFamily: 'Inter, sans-serif', fontWeight: 600, markers: { size: 7, strokeWidth: 0, offsetX: -2 } },
-                dataLabels: { enabled: false },
+                dataLabels: {
+                    enabled: true,
+                    offsetY: -6,
+                    textAnchor: 'middle',
+                    formatter: (val, opts) => {
+                        if (val == null) return '';
+                        const amount = '$' + Math.round(Number(val) || 0).toLocaleString('en-US');
+                        const name = opts.seriesIndex === 0 ? 'Total Grl' : (opts.seriesIndex === 1 ? 'Contado' : 'Crédito');
+                        return window.innerWidth <= 768 ? [name, amount] : name + ' ' + amount;
+                    },
+                    style: { fontSize: window.innerWidth <= 768 ? '10px' : '11px', fontWeight: 700, fontFamily: 'Inter, sans-serif', colors: ['#4F46E5', '#16A34A', '#D97706'] },
+                    background: { enabled: true, foreColor: '#ffffff', borderRadius: 5, padding: 4, opacity: 0.92, borderWidth: 0, dropShadow: { enabled: false } },
+                    dropShadow: { enabled: false }
+                },
                 tooltip: { y: { formatter: v => '$' + Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) } },
                 theme: { mode: theme }
             };
