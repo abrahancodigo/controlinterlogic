@@ -659,20 +659,33 @@ Object.assign(Dashboard, {
                 markers: { size: [0, 4, 4], strokeWidth: 2, strokeColors: theme === 'dark' ? '#0f172a' : '#ffffff', hover: { size: 6, sizeOffset: 2 } },
                 xaxis: { categories: [], labels: { style: { colors: mutedColor, fontFamily: 'Inter, sans-serif' } } },
                 yaxis: { labels: { formatter: v => '$' + Number(v || 0).toLocaleString('en-US'), style: { colors: labelColor, fontFamily: 'Inter, sans-serif' } } },
-                grid: { borderColor: theme === 'dark' ? '#334155' : '#e2e8f0', strokeDashArray: 6, padding: { top: 40, left: 10, right: 14 } },
+                grid: { borderColor: theme === 'dark' ? '#334155' : '#e2e8f0', strokeDashArray: 6, padding: { top: 28, left: 10, right: 14 } },
                 legend: { position: 'top', horizontalAlign: 'right', labels: { colors: labelColor }, fontFamily: 'Inter, sans-serif', fontWeight: 600, markers: { size: 7, strokeWidth: 0, offsetX: -2 } },
                 dataLabels: {
                     enabled: true,
-                    offsetY: window.innerWidth <= 768 ? -36 : -32,
+                    offsetY: -7,
                     textAnchor: 'middle',
                     formatter: (val, opts) => {
                         if (val == null) return '';
                         const amount = '$' + Math.round(Number(val) || 0).toLocaleString('en-US');
                         const name = opts.seriesIndex === 0 ? 'Total Grl' : (opts.seriesIndex === 1 ? 'Contado' : 'Crédito');
+                        const g = opts.w && opts.w.globals;
+                        const yr = g ? (Array.isArray(g.yRange) ? g.yRange[0] : g.yRange) : 0;
+                        if (g && g.gridHeight && yr > 0 && opts.seriesIndex > 0) {
+                            const minY = (Array.isArray(g.minYArr) ? g.minYArr[0] : g.minYArr) || 0;
+                            const scaleY = g.gridHeight / yr;
+                            const pixelY = v => g.gridHeight - (v - minY) * scaleY;
+                            const minGap = window.innerWidth <= 768 ? 34 : 26;
+                            const total = g.series && g.series[0] ? g.series[0][opts.dataPointIndex] : null;
+                            if (total != null && pixelY(val) - pixelY(total) < minGap) return '';
+                            const otherIdx = opts.seriesIndex === 1 ? 2 : 1;
+                            const other = g.series && g.series[otherIdx] ? g.series[otherIdx][opts.dataPointIndex] : null;
+                            if (opts.seriesIndex === 2 && other != null && Math.abs(pixelY(val) - pixelY(other)) < minGap) return '';
+                        }
                         return window.innerWidth <= 768 ? [name, amount] : name + ' ' + amount;
                     },
-                    style: { fontSize: window.innerWidth <= 768 ? '10px' : '12px', fontWeight: 800, fontFamily: 'Inter, sans-serif', colors: ['#4338CA', '#15803D', '#B45309'] },
-                    background: { enabled: true, foreColor: '#ffffff', borderRadius: 5, padding: 4, opacity: 1, borderWidth: 0, dropShadow: { enabled: false } },
+                    style: { fontSize: window.innerWidth <= 768 ? '10px' : '11px', fontWeight: 800, fontFamily: 'Inter, sans-serif', colors: ['#4338CA', '#15803D', '#B45309'] },
+                    background: { enabled: true, foreColor: '#ffffff', borderRadius: 5, padding: 3, opacity: 1, borderWidth: 0, dropShadow: { enabled: false } },
                     dropShadow: { enabled: false }
                 },
                 tooltip: { y: { formatter: v => '$' + Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) } },
