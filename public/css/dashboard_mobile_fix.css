@@ -787,8 +787,14 @@
     overscroll-behavior-x: contain;
   }
   .dash-trend-scroll .dash-chart-body {
-    min-width: 560px !important;
+    min-width: 700px !important;
     max-width: none !important;
   }
+}
+
+@media (min-width: 481px) and (max-width: 1024px) {
+  .dash-trend-scroll .dash-chart-body { min-width: 900px !important; }
+  .dash-trend-scroll { overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+  .dash-trend-swipe { display: inline; }
 }
 
