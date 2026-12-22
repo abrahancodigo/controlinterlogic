@@ -91,6 +91,10 @@ test('La gráfica de tendencia usa barras para Total y conserva las líneas de C
     assert.equal(initial.dataLabels.formatter(20200, { seriesIndex: 2, dataPointIndex: 0, w: fakeW(eq) }), '');
     assert.equal(initial.dataLabels.formatter(19800, { seriesIndex: 1, dataPointIndex: 0, w: fakeW(eq) }), 'Contado $19,800');
     assert.equal(initial.dataLabels.formatter(55300, { seriesIndex: 0, dataPointIndex: 0, w: fakeW(adv) }), 'Total Grl $55,300');
+    const holeD = [[58000], [7000], [51000]];
+    assert.equal(initial.dataLabels.formatter(51000, { seriesIndex: 2, dataPointIndex: 0, w: fakeW(holeD) }), '');
+    const clearD = [[55000], [15000], [40000]];
+    assert.equal(initial.dataLabels.formatter(40000, { seriesIndex: 2, dataPointIndex: 0, w: fakeW(clearD) }), 'Crédito $40,000');
 
     const { context } = loadDashboard();
     context.window.innerWidth = 390;
@@ -103,6 +107,10 @@ test('La gráfica de tendencia usa barras para Total y conserva las líneas de C
     assert.deepEqual(arr(mobileLabels.formatter(18500, { seriesIndex: 1 })), ['Contado', '$18,500']);
     assert.deepEqual(arr(mobileLabels.formatter(27100, { seriesIndex: 2 })), ['Crédito', '$27,100']);
     assert.equal(mobileLabels.formatter(52200, { seriesIndex: 2, dataPointIndex: 0, w: fakeW(adv) }), '');
+    const holeM = [[58000], [7000], [51000]];
+    assert.equal(mobileLabels.formatter(51000, { seriesIndex: 2, dataPointIndex: 0, w: fakeW(holeM) }), '');
+    const clearM = [[55000], [16000], [39000]];
+    assert.deepEqual(arr(mobileLabels.formatter(39000, { seriesIndex: 2, dataPointIndex: 0, w: fakeW(clearM) })), ['Crédito', '$39,000']);
 
     Dashboard._renderTrend(buckets);
     const update = updates[updates.length - 1];

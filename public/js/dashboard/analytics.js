@@ -675,12 +675,13 @@ Object.assign(Dashboard, {
                             const minY = (Array.isArray(g.minYArr) ? g.minYArr[0] : g.minYArr) || 0;
                             const scaleY = g.gridHeight / yr;
                             const pixelY = v => g.gridHeight - (v - minY) * scaleY;
-                            const minGap = window.innerWidth <= 768 ? 34 : 26;
+                            const isMobile = window.innerWidth <= 768;
+                            const totalGap = opts.seriesIndex === 2 ? (isMobile ? 58 : 35) : (isMobile ? 34 : 26);
                             const total = g.series && g.series[0] ? g.series[0][opts.dataPointIndex] : null;
-                            if (total != null && pixelY(val) - pixelY(total) < minGap) return '';
+                            if (total != null && pixelY(val) - pixelY(total) < totalGap) return '';
                             const otherIdx = opts.seriesIndex === 1 ? 2 : 1;
                             const other = g.series && g.series[otherIdx] ? g.series[otherIdx][opts.dataPointIndex] : null;
-                            if (opts.seriesIndex === 2 && other != null && Math.abs(pixelY(val) - pixelY(other)) < minGap) return '';
+                            if (opts.seriesIndex === 2 && other != null && Math.abs(pixelY(val) - pixelY(other)) < (isMobile ? 34 : 26)) return '';
                         }
                         return window.innerWidth <= 768 ? [name, amount] : name + ' ' + amount;
                     },
