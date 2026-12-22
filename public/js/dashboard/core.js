@@ -289,8 +289,10 @@ const Dashboard = {
     <div class="dash-charts-row" style="margin-top:16px;">
         <div class="dash-chart-card dash-chart-full">
             <div class="dash-chart-header"><h3>Evolución mensual (últimos 6 meses)</h3><span class="dash-chart-total" id="dash-trend-total"></span></div>
-            <p class="dash-trend-hint" style="margin:0 0 8px;padding:0 16px;font-size:0.8rem;color:var(--text-secondary,#64748b);">Barras: Total mensual · Líneas: Contado y Crédito</p>
-            <div class="dash-chart-body" id="dash-trend-chart"></div>
+            <p class="dash-trend-hint" style="margin:0 0 8px;padding:0 16px;font-size:0.8rem;color:var(--text-secondary,#64748b);">Barras: Total mensual · Líneas: Contado y Crédito<span class="dash-trend-swipe"> · Desliza para ver más →</span></p>
+            <div class="dash-trend-scroll">
+                <div class="dash-chart-body" id="dash-trend-chart"></div>
+            </div>
         </div>
     </div>
     <div class="dash-section" style="margin-top:16px;">

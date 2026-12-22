@@ -776,3 +776,19 @@
   }
 }
 
+.dash-trend-swipe { display: none; }
+
+@media (max-width: 480px) {
+  .dash-trend-swipe { display: inline; }
+  .dash-trend-scroll {
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+  }
+  .dash-trend-scroll .dash-chart-body {
+    min-width: 560px !important;
+    max-width: none !important;
+  }
+}
+

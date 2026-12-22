@@ -68,6 +68,10 @@ test('La gráfica de tendencia usa barras para Total y conserva las líneas de C
 
     assert.equal(initial.dataLabels.enabled, true);
     assert.equal(initial.dataLabels.background.enabled, true);
+    assert.equal(initial.dataLabels.offsetY, -32);
+    assert.equal(initial.dataLabels.style.fontSize, '12px');
+    assert.equal(initial.chart.height, 420);
+    assert.deepEqual(arr(initial.dataLabels.style.colors), ['#4338CA', '#15803D', '#B45309']);
     assert.equal(initial.dataLabels.formatter(48200, { seriesIndex: 0 }), 'Total Grl $48,200');
     assert.equal(initial.dataLabels.formatter(18500, { seriesIndex: 1 }), 'Contado $18,500');
     assert.equal(initial.dataLabels.formatter(27100, { seriesIndex: 2 }), 'Crédito $27,100');
@@ -76,6 +80,9 @@ test('La gráfica de tendencia usa barras para Total y conserva las líneas de C
     context.window.innerWidth = 390;
     await context.window.Dashboard.initCharts();
     const mobileLabels = context.window.Dashboard.charts.trend.options.dataLabels;
+    assert.equal(mobileLabels.offsetY, -36);
+    assert.equal(mobileLabels.style.fontSize, '10px');
+    assert.equal(context.window.Dashboard.charts.trend.options.chart.height, 460);
     assert.deepEqual(arr(mobileLabels.formatter(48200, { seriesIndex: 0 })), ['Total Grl', '$48,200']);
     assert.deepEqual(arr(mobileLabels.formatter(18500, { seriesIndex: 1 })), ['Contado', '$18,500']);
     assert.deepEqual(arr(mobileLabels.formatter(27100, { seriesIndex: 2 })), ['Crédito', '$27,100']);

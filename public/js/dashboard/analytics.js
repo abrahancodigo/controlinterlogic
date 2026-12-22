@@ -639,7 +639,7 @@ Object.assign(Dashboard, {
         const trendEl = document.getElementById('dash-trend-chart');
         if (trendEl) {
             const trendOptions = {
-                chart: { background: 'transparent', type: 'line', fontFamily: 'Inter, sans-serif', height: 380, toolbar: { show: false }, zoom: { enabled: false }, animations: { enabled: true, speed: 950, dynamicAnimation: { enabled: true, speed: 550 } }, dropShadow: { enabled: true, top: 6, left: 0, blur: 12, color: theme === 'dark' ? '#000000' : '#7c3aed', opacity: theme === 'dark' ? 0.45 : 0.20 } },
+                chart: { background: 'transparent', type: 'line', fontFamily: 'Inter, sans-serif', height: window.innerWidth <= 768 ? 460 : 420, toolbar: { show: false }, zoom: { enabled: false }, animations: { enabled: true, speed: 950, dynamicAnimation: { enabled: true, speed: 550 } }, dropShadow: { enabled: true, top: 6, left: 0, blur: 12, color: theme === 'dark' ? '#000000' : '#7c3aed', opacity: theme === 'dark' ? 0.45 : 0.20 } },
                 series: [
                     { name: 'Total', type: 'column', data: [] },
                     { name: 'Contado', type: 'line', data: [] },
@@ -659,11 +659,11 @@ Object.assign(Dashboard, {
                 markers: { size: [0, 4, 4], strokeWidth: 2, strokeColors: theme === 'dark' ? '#0f172a' : '#ffffff', hover: { size: 6, sizeOffset: 2 } },
                 xaxis: { categories: [], labels: { style: { colors: mutedColor, fontFamily: 'Inter, sans-serif' } } },
                 yaxis: { labels: { formatter: v => '$' + Number(v || 0).toLocaleString('en-US'), style: { colors: labelColor, fontFamily: 'Inter, sans-serif' } } },
-                grid: { borderColor: theme === 'dark' ? '#334155' : '#e2e8f0', strokeDashArray: 6, padding: { top: 28, left: 10, right: 14 } },
+                grid: { borderColor: theme === 'dark' ? '#334155' : '#e2e8f0', strokeDashArray: 6, padding: { top: 40, left: 10, right: 14 } },
                 legend: { position: 'top', horizontalAlign: 'right', labels: { colors: labelColor }, fontFamily: 'Inter, sans-serif', fontWeight: 600, markers: { size: 7, strokeWidth: 0, offsetX: -2 } },
                 dataLabels: {
                     enabled: true,
-                    offsetY: -6,
+                    offsetY: window.innerWidth <= 768 ? -36 : -32,
                     textAnchor: 'middle',
                     formatter: (val, opts) => {
                         if (val == null) return '';
@@ -671,8 +671,8 @@ Object.assign(Dashboard, {
                         const name = opts.seriesIndex === 0 ? 'Total Grl' : (opts.seriesIndex === 1 ? 'Contado' : 'Crédito');
                         return window.innerWidth <= 768 ? [name, amount] : name + ' ' + amount;
                     },
-                    style: { fontSize: window.innerWidth <= 768 ? '10px' : '11px', fontWeight: 700, fontFamily: 'Inter, sans-serif', colors: ['#4F46E5', '#16A34A', '#D97706'] },
-                    background: { enabled: true, foreColor: '#ffffff', borderRadius: 5, padding: 4, opacity: 0.92, borderWidth: 0, dropShadow: { enabled: false } },
+                    style: { fontSize: window.innerWidth <= 768 ? '10px' : '12px', fontWeight: 800, fontFamily: 'Inter, sans-serif', colors: ['#4338CA', '#15803D', '#B45309'] },
+                    background: { enabled: true, foreColor: '#ffffff', borderRadius: 5, padding: 4, opacity: 1, borderWidth: 0, dropShadow: { enabled: false } },
                     dropShadow: { enabled: false }
                 },
                 tooltip: { y: { formatter: v => '$' + Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) } },
